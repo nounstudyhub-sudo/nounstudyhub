@@ -32,7 +32,7 @@ Switching from PostgreSQL does not copy existing records. Export/import any data
 | `LEGACY_UPGRADE_SECRET` | No | Optional dedicated signing secret for short-lived legacy upgrade tokens; falls back to the service-role key |
 | `NEXT_PUBLIC_SUPABASE_URL` | No | Supabase project URL for the SSR browser/server clients |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | No | Public Supabase publishable key for the SSR browser/server clients |
-| `NEXT_PUBLIC_SITE_URL` | No | Deployment reference for the Supabase Auth dashboard Site URL; callbacks use the current app origin |
+| `NEXT_PUBLIC_SITE_URL` | No | Deployment reference for the Supabase Auth dashboard Site URL and fallback public origin when proxy host headers are unavailable |
 
 Admin access uses Supabase Auth and the `public.profiles.role` value. Configure the Supabase public URL and publishable key before signing in to the admin console.
 

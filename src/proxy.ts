@@ -1,6 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { ADMIN_SESSION_COOKIE, verifyAdminSessionToken } from "@/lib/admin-session";
+import { getPublicOrigin } from "@/lib/public-origin";
 
 const canonicalOrigin = "https://nounstudyhub.online";
 const missingConfigurationMessage = "Supabase session refresh is disabled: set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY (or NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY).";
@@ -8,10 +9,11 @@ let missingConfigurationWarningShown = false;
 
 export async function proxy(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
+  const publicOrigin = getPublicOrigin(request);
 
   if (request.method === "GET" && pathname === "/" && request.nextUrl.searchParams.has("code")) {
-    const callbackUrl = request.nextUrl.clone();
-    callbackUrl.pathname = "/auth/callback";
+    const callbackUrl = new URL("/auth/callback", publicOrigin);
+    callbackUrl.search = request.nextUrl.search;
     return NextResponse.redirect(callbackUrl);
   }
 
@@ -30,13 +32,13 @@ export async function proxy(request: NextRequest) {
 
     if (isAdminLogin) {
       return hasValidAdminSession
-        ? NextResponse.redirect(new URL("/admin", request.url))
+        ? NextResponse.redirect(new URL("/admin", publicOrigin))
         : NextResponse.next();
     }
 
     if (!hasValidAdminSession) {
       if (isAdminApi) return NextResponse.json({ error: "Admin access required." }, { status: 401 });
-      return NextResponse.redirect(new URL("/admin/login", request.url));
+      return NextResponse.redirect(new URL("/admin/login", publicOrigin));
     }
     return NextResponse.next();
   }
@@ -163,7 +165,7 @@ export async function proxy(request: NextRequest) {
   }
 
   if (isProtectedAppPage && (authLookupFailed || !user)) {
-    return withRefreshedCookies(NextResponse.redirect(new URL("/login", request.url)));
+    return withRefreshedCookies(NextResponse.redirect(new URL("/login", publicOrigin)));
   }
 
   if (user && (isProfileCompletionPage || isProfileCompletionApi) && !isOnboardingPage) {
@@ -179,22 +181,22 @@ export async function proxy(request: NextRequest) {
           redirectTo: "/onboarding",
         }, { status: 403 }));
       }
-      return withRefreshedCookies(NextResponse.redirect(new URL("/onboarding", request.url)));
+      return withRefreshedCookies(NextResponse.redirect(new URL("/onboarding", publicOrigin)));
     }
   }
 
   if (isOnboardingPage) {
     if (!user) {
-      return withRefreshedCookies(NextResponse.redirect(new URL("/login", request.url)));
+      return withRefreshedCookies(NextResponse.redirect(new URL("/login", publicOrigin)));
     }
     if (profileLookupFailed) {
       return withRefreshedCookies(new NextResponse("Could not verify your account profile.", { status: 503 }));
     }
     if (profile?.role === "super_admin" || profile?.role === "content_admin") {
-      return withRefreshedCookies(NextResponse.redirect(new URL("/admin/dashboard", request.url)));
+      return withRefreshedCookies(NextResponse.redirect(new URL("/admin/dashboard", publicOrigin)));
     }
     if (profile?.username?.trim() && profile.matric_number?.trim()) {
-      return withRefreshedCookies(NextResponse.redirect(new URL("/dashboard", request.url)));
+      return withRefreshedCookies(NextResponse.redirect(new URL("/dashboard", publicOrigin)));
     }
   }
 
@@ -207,7 +209,7 @@ export async function proxy(request: NextRequest) {
       : profile?.username && profile.matric_number
         ? "/"
         : "/onboarding";
-    return withRefreshedCookies(NextResponse.redirect(new URL(destination, request.url)));
+    return withRefreshedCookies(NextResponse.redirect(new URL(destination, publicOrigin)));
   }
 
   return response;
