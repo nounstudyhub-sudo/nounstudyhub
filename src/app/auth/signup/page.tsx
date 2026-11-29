@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Suspense, useState, type FormEvent } from "react";
+import { Suspense, useEffect, useState, type FormEvent } from "react";
 import { useSearchParams } from "next/navigation";
 import AuthPageFrame from "../auth-page-frame";
 import PasswordInput from "../password-input";
@@ -16,6 +16,30 @@ type SignupFields = {
   password: string;
   confirmPassword: string;
 };
+
+type AvailabilityStatus = "idle" | "checking" | "available" | "taken" | "error";
+type AvailabilityState = {
+  username: AvailabilityStatus;
+  matricNumber: AvailabilityStatus;
+  email: AvailabilityStatus;
+};
+type AvailabilityResult = {
+  available?: boolean;
+  canLinkExisting?: boolean;
+  claimRequired?: boolean;
+  usernameTaken?: boolean;
+  matriculationNumberTaken?: boolean;
+  emailTaken?: boolean;
+  message?: string;
+  error?: string;
+};
+
+async function checkAvailability(params: URLSearchParams): Promise<AvailabilityResult> {
+  const response = await fetch(`/api/auth/availability?${params.toString()}`);
+  const result = await response.json().catch(() => ({})) as AvailabilityResult;
+  if (!response.ok) throw new Error(result.error || "Could not verify account details.");
+  return result;
+}
 
 async function syncAccount() {
   const response = await fetch("/api/auth/sync", { method: "POST" });
@@ -43,15 +67,129 @@ function SupabaseSignupForm() {
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [claimRequired, setClaimRequired] = useState(false);
+  const [canLinkExisting, setCanLinkExisting] = useState(false);
   const [legacyPassword, setLegacyPassword] = useState("");
+  const [availability, setAvailability] = useState<AvailabilityState>({
+    username: "idle",
+    matricNumber: "idle",
+    email: "idle",
+  });
 
   function updateField(field: keyof SignupFields, value: string) {
     setFields((current) => ({ ...current, [field]: value }));
     if (field === "username" || field === "matricNumber") {
       setClaimRequired(false);
+      setCanLinkExisting(false);
       setLegacyPassword("");
     }
+    if (field === "username") {
+      const username = value.trim().toLowerCase();
+      setAvailability((current) => ({
+        ...current,
+        username: /^[a-z0-9_]{3,40}$/.test(username) ? "checking" : "idle",
+      }));
+    } else if (field === "matricNumber") {
+      setAvailability((current) => ({
+        ...current,
+        matricNumber: normalizeMatriculationNumber(value.trim()) ? "checking" : "idle",
+      }));
+    } else if (field === "email") {
+      const email = value.trim().toLowerCase();
+      setAvailability((current) => ({
+        ...current,
+        email: email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? "checking" : "idle",
+      }));
+    }
   }
+
+  useEffect(() => {
+    const username = fields.username.trim().toLowerCase();
+    if (!/^[a-z0-9_]{3,40}$/.test(username)) return;
+    const params = new URLSearchParams({ username });
+    const matriculationNumber = normalizeMatriculationNumber(fields.matricNumber.trim());
+    if (matriculationNumber) params.set("matriculationNumber", matriculationNumber);
+
+    let active = true;
+    const timer = window.setTimeout(() => {
+      void checkAvailability(params)
+        .then((result) => {
+          if (active) {
+            setAvailability((current) => ({
+              ...current,
+              username: result.usernameTaken ? "taken" : "available",
+            }));
+          }
+        })
+        .catch(() => {
+          if (active) setAvailability((current) => ({ ...current, username: "error" }));
+        });
+    }, 450);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [fields.matricNumber, fields.username]);
+
+  useEffect(() => {
+    const matriculationNumber = normalizeMatriculationNumber(fields.matricNumber.trim());
+    if (!matriculationNumber) return;
+
+    const params = new URLSearchParams({ matriculationNumber });
+    const username = fields.username.trim().toLowerCase();
+    if (/^[a-z0-9_]{3,40}$/.test(username)) params.set("username", username);
+
+    let active = true;
+    const timer = window.setTimeout(() => {
+      void checkAvailability(params)
+        .then((result) => {
+          if (active) {
+            setAvailability((current) => ({
+              ...current,
+              ...(params.has("username")
+                ? { username: result.usernameTaken ? "taken" as const : "available" as const }
+                : {}),
+              matricNumber: result.matriculationNumberTaken ? "taken" : "available",
+            }));
+            setClaimRequired(result.claimRequired === true);
+            setCanLinkExisting(result.canLinkExisting === true);
+          }
+        })
+        .catch(() => {
+          if (active) setAvailability((current) => ({ ...current, matricNumber: "error" }));
+        });
+    }, 450);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [fields.matricNumber, fields.username]);
+
+  useEffect(() => {
+    const email = fields.email.trim().toLowerCase();
+    if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      void checkAvailability(new URLSearchParams({ email }))
+        .then((result) => {
+          if (active) {
+            setAvailability((current) => ({
+              ...current,
+              email: result.emailTaken ? "taken" : "available",
+            }));
+          }
+        })
+        .catch(() => {
+          if (active) setAvailability((current) => ({ ...current, email: "error" }));
+        });
+    }, 450);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [fields.email]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -63,21 +201,25 @@ function SupabaseSignupForm() {
     try {
       const username = fields.username.trim().toLowerCase();
       const matriculationNumber = normalizeMatriculationNumber(fields.matricNumber.trim());
+      const email = fields.email.trim().toLowerCase();
       if (!matriculationNumber) throw new Error("Enter a valid NOUN matriculation number.");
       if (!/^[a-z0-9_]{3,40}$/.test(username)) throw new Error("Use 3–40 letters, numbers, or underscores for your username.");
       if (fields.phone && !/^\d{10}$/.test(fields.phone)) throw new Error("Enter exactly 10 digits after +234-.");
       const phone = fields.phone ? `+234-${fields.phone}` : null;
-      const availabilityResponse = await fetch(
-        `/api/auth/availability?username=${encodeURIComponent(username)}&matriculationNumber=${encodeURIComponent(matriculationNumber)}`,
-      );
-      const availability = await availabilityResponse.json().catch(() => ({})) as {
-        available?: boolean;
-        canLinkExisting?: boolean;
-        claimRequired?: boolean;
-        message?: string;
-        error?: string;
-      };
-      if (!availabilityResponse.ok) throw new Error(availability.error || "Could not verify account details.");
+      const availability = await checkAvailability(new URLSearchParams({
+        username,
+        matriculationNumber,
+        email,
+      }));
+      setAvailability((current) => ({
+        ...current,
+        username: availability.usernameTaken ? "taken" : "available",
+        matricNumber: availability.matriculationNumberTaken ? "taken" : "available",
+        email: availability.emailTaken ? "taken" : "available",
+      }));
+      setClaimRequired(availability.claimRequired === true);
+      setCanLinkExisting(availability.canLinkExisting === true);
+
       if (availability.claimRequired) {
         setClaimRequired(true);
         if (!legacyPassword) {
@@ -93,7 +235,7 @@ function SupabaseSignupForm() {
             matriculationNumber,
             phoneNumber: phone || "",
             legacyPassword,
-            email: fields.email.trim(),
+            email,
             password: fields.password,
           }),
         });
@@ -118,13 +260,16 @@ function SupabaseSignupForm() {
       }
       if (!availability.available) {
         setClaimRequired(false);
-        throw new Error("That username or matriculation number is already registered.");
+        if (availability.emailTaken) throw new Error("That email address is already registered.");
+        if (availability.usernameTaken) throw new Error("That username is already registered.");
+        if (availability.matriculationNumberTaken) throw new Error("That matriculation number is already registered.");
+        throw new Error("Those account details are already registered.");
       }
       const canLinkExisting = availability.canLinkExisting === true;
 
       const supabase = createClient();
       const { data, error: signupError } = await supabase.auth.signUp({
-        email: fields.email.trim(),
+        email,
         password: fields.password,
         options: {
           data: {
@@ -166,6 +311,14 @@ function SupabaseSignupForm() {
     }
   }
 
+  const availabilityPending = Object.values(availability).some((status) => status === "checking" || status === "error");
+  const hasTakenDetails = availability.username === "taken" || availability.matricNumber === "taken";
+  const submitDisabled = busy
+    || availabilityPending
+    || availability.email === "taken"
+    || (hasTakenDetails && !claimRequired && !canLinkExisting)
+    || (claimRequired && !legacyPassword.trim());
+
   return <AuthPageFrame
     kicker="CREATE AN ACCOUNT"
     title="Start studying with purpose."
@@ -176,10 +329,24 @@ function SupabaseSignupForm() {
     </button>
     <div className="auth-divider"><span />or sign up with email<span /></div>
     <form className="auth-form" onSubmit={(event) => void submit(event)}>
-      <label>Username<input autoComplete="username" required minLength={3} maxLength={40} value={fields.username} onChange={(event) => updateField("username", event.target.value)} placeholder="username" /></label>
-      <label>Matriculation number<input required value={fields.matricNumber} onChange={(event) => updateField("matricNumber", event.target.value)} placeholder="e.g. NOU123456789" /></label>
+      <label>Username
+        <input autoComplete="username" required minLength={3} maxLength={40} value={fields.username} onChange={(event) => updateField("username", event.target.value)} placeholder="username" />
+        {availability.username === "checking" && <span className="signup-field-feedback" role="status">Checking username...</span>}
+        {availability.username === "available" && <span className="signup-field-feedback available" role="status">Available</span>}
+        {availability.username === "taken" && <span className="signup-field-feedback taken" role="status">Not available</span>}
+        {availability.username === "error" && <span className="signup-field-feedback taken" role="alert">Could not verify account details.</span>}
+      </label>
+      <label>Matriculation number
+        <input required value={fields.matricNumber} onChange={(event) => updateField("matricNumber", event.target.value)} placeholder="e.g. NOU123456789" />
+        {availability.matricNumber === "taken" && <span className="signup-field-feedback taken" role="status">Already used, <Link href="/forgot-password">Forgot password?</Link></span>}
+        {availability.matricNumber === "error" && <span className="signup-field-feedback taken" role="alert">Could not verify account details.</span>}
+      </label>
       <label>Phone number (optional)<div className="phone-number-input"><span className="phone-number-prefix" aria-hidden="true">+234-</span><input type="tel" autoComplete="tel-national" inputMode="numeric" maxLength={10} pattern="[0-9]{10}" aria-label="Phone number (10 digits)" placeholder="8012345678" value={fields.phone} onChange={(event) => updateField("phone", normalizeNigerianPhoneDigits(event.target.value))} onPaste={(event) => { event.preventDefault(); updateField("phone", normalizeNigerianPhoneDigits(event.clipboardData.getData("text"))); }} /></div></label>
-      <label>Email address<input autoComplete="email" type="email" required value={fields.email} onChange={(event) => updateField("email", event.target.value)} placeholder="example@gmail.com" /></label>
+      <label>Email address
+        <input autoComplete="email" type="email" required value={fields.email} onChange={(event) => updateField("email", event.target.value)} placeholder="example@gmail.com" />
+        {availability.email === "taken" && <span className="signup-field-feedback taken" role="status">Already used, <Link href="/forgot-password">Forgot password?</Link></span>}
+        {availability.email === "error" && <span className="signup-field-feedback taken" role="alert">Could not verify account details.</span>}
+      </label>
       <label>Password<PasswordInput autoComplete="new-password" required minLength={8} value={fields.password} onChange={(event) => updateField("password", event.target.value)} placeholder="At least 8 characters" /></label>
       <label>Confirm password<PasswordInput autoComplete="new-password" required value={fields.confirmPassword} onChange={(event) => updateField("confirmPassword", event.target.value)} placeholder="Re-enter your password" /></label>
       {claimRequired && (
@@ -191,7 +358,7 @@ function SupabaseSignupForm() {
       {error && <p className="form-error" role="alert">{error}</p>}
       {!error && searchParams.get("error") === "account-conflict" && <p className="form-error" role="alert">Those details belong to an existing account. Use the same username and matriculation number to be prompted for its old password, or sign in at <Link href="/legacy-login">legacy login</Link>.</p>}
       {message && <p className="form-success" role="status">{message}</p>}
-      <button className="button full-button" type="submit" disabled={busy}>{busy ? "Creating account…" : "Create account →"}</button>
+      <button className="button full-button" type="submit" disabled={submitDisabled}>{busy ? "Creating account…" : "Create account →"}</button>
     </form>
     <div className="auth-switch signup-auth-switch">
       <p>Already have an account? <Link href="/login">Log in</Link></p>

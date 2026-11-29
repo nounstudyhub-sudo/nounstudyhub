@@ -917,6 +917,10 @@ header.admin-header .admin-exit-button:hover { border-color:#e5c3bf; background:
 .admin-login-card form .password-visibility-toggle:hover { background:transparent; color:#5d6a62; }
 .legacy-claim-prompt { display:grid; gap:12px; padding:14px; border:1px solid #d5e9d8; border-radius:10px; background:#f3faf4; }
 .legacy-claim-prompt > p { margin:0; color:#42634d; font-size:12px; line-height:1.55; }
+.auth-form .signup-field-feedback { display:block; align-self:flex-start; margin-top:-1px; color:#7d8981; font-size:11px; font-weight:500; line-height:1.4; }
+.auth-form .signup-field-feedback.available { color:#138A53; font-weight:600; }
+.auth-form .signup-field-feedback.taken { color:#b34248; font-weight:600; }
+.auth-form .signup-field-feedback a { color:inherit; font-weight:700; text-decoration:underline; }
 .legacy-email-link-form h2 { margin:0 0 6px; color:#203128; font-family:var(--font-display), Georgia, serif; font-size:22px; }
 .legacy-email-link-form > div > p { margin:0; color:#78847c; font-size:12px; line-height:1.55; }
 
