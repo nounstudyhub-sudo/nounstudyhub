@@ -1,31 +1,67 @@
-import { NextResponse } from "next/server";
+import { createServerClient } from "@supabase/ssr";
+import { NextResponse, type NextRequest } from "next/server";
 import { getLegacyCurrentUser } from "@/lib/auth";
 import { syncSupabaseStudent } from "@/lib/supabase-auth";
-import { createClient } from "@/lib/supabase/server";
 
-export async function GET(request: Request) {
+export async function GET(request: NextRequest) {
   const url = new URL(request.url);
   const code = url.searchParams.get("code");
   const isPasswordRecovery = url.searchParams.get("next") === "/reset-password";
 
+  let supabaseResponse = NextResponse.next({ request });
+  const redirectWithCookies = (destination: URL) => {
+    const response = NextResponse.redirect(destination);
+    supabaseResponse.cookies.getAll().forEach((cookie) => response.cookies.set(cookie));
+    return response;
+  };
+  const errorRedirect = (message: string) => {
+    const destination = new URL("/login", url.origin);
+    destination.searchParams.set("error", "oauth_callback_failed");
+    destination.searchParams.set("message", message);
+    return redirectWithCookies(destination);
+  };
+
   if (!code) {
-    return NextResponse.redirect(new URL("/login?error=callback", url.origin));
+    return errorRedirect("The sign-in link is missing its authorization code. Please try again.");
   }
 
   try {
-    const supabase = await createClient();
+    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
+    const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim()
+      || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
+    if (!supabaseUrl || !supabaseKey) {
+      console.error("[auth-callback] Supabase server configuration is missing.");
+      return errorRedirect("Sign-in is temporarily unavailable. Please try again later.");
+    }
+
+    const supabase = createServerClient(supabaseUrl, supabaseKey, {
+      cookies: {
+        getAll() {
+          return request.cookies.getAll();
+        },
+        setAll(cookiesToSet) {
+          cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value));
+          cookiesToSet.forEach(({ name, value, options }) => {
+            supabaseResponse.cookies.set(name, value, options);
+          });
+        },
+      },
+    });
+
     const { error: exchangeError } = await supabase.auth.exchangeCodeForSession(code);
     if (exchangeError) {
-      return NextResponse.redirect(new URL("/login?error=callback", url.origin));
+      console.error(`[auth-callback] Code exchange failed (${exchangeError.name}).`);
+      return errorRedirect("We couldn't complete sign-in. Please try again.");
     }
 
     if (isPasswordRecovery) {
-      return NextResponse.redirect(new URL("/reset-password?recovery=1", url.origin));
+      return redirectWithCookies(new URL("/reset-password?recovery=1", url.origin));
     }
 
     const { data: authData, error: authError } = await supabase.auth.getUser();
     if (authError || !authData.user) {
-      return NextResponse.redirect(new URL("/login?error=callback", url.origin));
+      console.error(`[auth-callback] Could not verify the exchanged session (${authError?.name ?? "missing user"}).`);
+      return errorRedirect("We couldn't verify your sign-in. Please try again.");
     }
 
     const { data: profile, error: profileError } = await supabase
@@ -35,36 +71,42 @@ export async function GET(request: Request) {
       .maybeSingle();
     if (profileError) {
       console.error(`[auth-callback] Could not load the Supabase profile (${profileError.code}).`);
-      return NextResponse.redirect(new URL("/login?error=profile", url.origin));
+      const { error: signoutError } = await supabase.auth.signOut();
+      if (signoutError) {
+        console.error(`[auth-callback] Could not clear the incomplete session (${signoutError.name}).`);
+      }
+      return errorRedirect("We couldn't load your account profile. Please try again.");
     }
 
     const isAdmin = profile?.role === "super_admin" || profile?.role === "content_admin";
-    const legacyUser = await getLegacyCurrentUser();
-    const result = await syncSupabaseStudent(authData.user, profile, legacyUser);
     if (isAdmin) {
+      const legacyUser = await getLegacyCurrentUser();
+      const result = await syncSupabaseStudent(authData.user, profile, legacyUser);
       if (result.status === "conflict") {
         console.warn("[auth-callback] Admin profile could not be linked to an unambiguous MongoDB user.");
       }
-      return NextResponse.redirect(new URL("/admin/dashboard", url.origin));
+      return redirectWithCookies(new URL("/admin/dashboard", url.origin));
     }
 
     if (!profile?.username?.trim() || !profile.matric_number?.trim()) {
-      return NextResponse.redirect(new URL("/onboarding", url.origin));
+      return redirectWithCookies(new URL("/onboarding", url.origin));
     }
 
+    const legacyUser = await getLegacyCurrentUser();
+    const result = await syncSupabaseStudent(authData.user, profile, legacyUser);
     if (result.status === "incomplete") {
-      return NextResponse.redirect(new URL("/onboarding", url.origin));
+      return redirectWithCookies(new URL("/onboarding", url.origin));
     }
     if (result.status === "conflict") {
       const { error: signoutError } = await supabase.auth.signOut();
       if (signoutError) {
         console.error(`[auth-callback] Could not clear an unlinked Supabase session (${signoutError.name}).`);
       }
-      return NextResponse.redirect(new URL("/auth/signup?error=account-conflict", url.origin));
+      return redirectWithCookies(new URL("/auth/signup?error=account-conflict", url.origin));
     }
-    return NextResponse.redirect(new URL("/", url.origin));
+    return redirectWithCookies(new URL("/dashboard", url.origin));
   } catch (error) {
     console.error(`[auth-callback] Could not complete sign-in (${error instanceof Error ? error.name : "unknown error"}).`);
-    return NextResponse.redirect(new URL("/login?error=callback", url.origin));
+    return errorRedirect("We couldn't complete sign-in. Please try again.");
   }
 }

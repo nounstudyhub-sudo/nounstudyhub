@@ -8,6 +8,13 @@ let missingConfigurationWarningShown = false;
 
 export async function proxy(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
+
+  if (request.method === "GET" && pathname === "/" && request.nextUrl.searchParams.has("code")) {
+    const callbackUrl = request.nextUrl.clone();
+    callbackUrl.pathname = "/auth/callback";
+    return NextResponse.redirect(callbackUrl);
+  }
+
   const isAdminPage = pathname === "/admin" || pathname.startsWith("/admin/");
   const isAdminLogin = pathname === "/admin/login";
   const isAdminApi = pathname === "/api/admin" || pathname.startsWith("/api/admin/");
@@ -191,7 +198,7 @@ export async function proxy(request: NextRequest) {
     }
   }
 
-  if (isAuthPage && user) {
+  if (isAuthPage && user && request.nextUrl.searchParams.get("error") !== "oauth_callback_failed") {
     if (profileLookupFailed) {
       return withRefreshedCookies(new NextResponse("Could not verify your account profile.", { status: 503 }));
     }
@@ -208,6 +215,7 @@ export async function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
+    "/",
     "/((?!_next/static|_next/image|_next/data|favicon.ico|robots.txt|sitemap.xml|.*\\.(?:avif|bmp|css|csv|eot|gif|ico|jpeg|jpg|js|map|mp3|mp4|ogg|otf|pdf|png|svg|ttf|txt|webm|webp|woff|woff2)$).*)",
   ],
 };

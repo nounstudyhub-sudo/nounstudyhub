@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { useParams, useRouter } from "next/navigation";
+import { redirectOnAdminUnauthorized } from "@/lib/admin-client";
 
 export default function ManageModulesPage() {
 	const params = useParams<{ courseId: string }>();
@@ -17,6 +18,7 @@ export default function ManageModulesPage() {
 		setError("");
 		try {
 			const response = await fetch("/api/admin/modules", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ courseId: params.courseId, title, summary, summaryTitle: title }) });
+			redirectOnAdminUnauthorized(response);
 			const data = await response.json();
 			if (!response.ok) throw new Error(data.error || "Could not save module and summary.");
 			setSaved(true);

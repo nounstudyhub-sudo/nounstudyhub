@@ -20,7 +20,9 @@ function SupabaseLoginForm() {
     ? "Could not load your account profile. Please try again later."
     : searchParams.get("error") === "callback"
       ? "That sign-in link has expired or could not be verified. Please try again."
-      : "";
+      : searchParams.get("error") === "oauth_callback_failed"
+        ? searchParams.get("message") || "Google sign-in could not be completed. Please try again."
+        : "";
   const resetMessage = searchParams.get("reset") === "success"
     ? "Your password was updated. Sign in with your new password."
     : "";

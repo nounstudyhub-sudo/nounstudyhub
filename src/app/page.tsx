@@ -345,10 +345,7 @@ function CourseLibrary({ courses, onCourse, onMock, favorites, onFavorite, loadi
     </div>
     {error ? <div className="form-error" role="alert">{error}</div> : loading ? <div className="loading-state" role="status"><span className="loader"/> Loading courses…</div> : <>
       <div className="card-grid library-grid">{filtered.map((course) => <CourseCard key={course.id} course={course} onOpen={() => onCourse(course)} onMock={() => onMock(course)} favorite={favorites.some((favorite) => favorite.id === course.id)} onFavorite={() => onFavorite(course)}/>)}</div>
-      {filtered.length === 0 && (query.trim()
-        ? <CourseSearchEmptyState searchQuery={query} icon={<Icon name="search"/>}/>
-        : <EmptyState title="No courses available" text="Courses will appear here when they are available."/>
-      )}
+      {filtered.length === 0 && <CourseSearchEmptyState searchQuery={query}/>}
     </>}
   </div>;
 }

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Pencil, X } from "lucide-react";
 import "./flagged-question-manager.css";
+import { redirectOnAdminUnauthorized } from "@/lib/admin-client";
 
 type QuestionFields = {
   id: string;
@@ -52,6 +53,7 @@ async function adminFlagRequest(url: string, options?: RequestInit) {
     ...options,
     headers: { "Content-Type": "application/json", ...(options?.headers ?? {}) },
   });
+  redirectOnAdminUnauthorized(response);
   const data = await response.json().catch(() => ({})) as { error?: string; [key: string]: unknown };
   if (!response.ok) throw new Error(data.error || "Could not complete the request.");
   return data;

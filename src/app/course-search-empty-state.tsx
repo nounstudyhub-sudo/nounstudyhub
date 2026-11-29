@@ -1,16 +1,19 @@
-import type { ReactNode } from "react";
+import { Search } from "lucide-react";
 
-export default function CourseSearchEmptyState({ searchQuery, icon }: { searchQuery: string; icon: ReactNode }) {
-  const query = searchQuery.trim();
-  const message = query
-    ? `Hi NounStudyHub, I searched for "${query}" but could not find the course.`
-    : "Hi NounStudyHub, I need help finding a course.";
-  const whatsappNumber = process.env.NEXT_PUBLIC_WHATSAPP_NUMBER?.replace(/\D/g, "") ?? "";
-  const whatsappUrl = `https://wa.me/${whatsappNumber}?text=${encodeURIComponent(message)}`;
+export default function CourseSearchEmptyState({ searchQuery }: { searchQuery: string }) {
+  const rawPhone = (process.env.NEXT_PUBLIC_WHATSAPP_NUMBER || "2349014008284").replace(/\D/g, "");
+  const whatsappNumber = rawPhone && rawPhone !== "2340000000000" ? rawPhone : "2349014008284";
+  const queryText = searchQuery.trim();
+  const message = encodeURIComponent(
+    queryText
+      ? `Hi NounStudyHub, I searched for "${queryText}" but could not find the course.`
+      : "Hi NounStudyHub, I could not find the course I searched for.",
+  );
+  const whatsappUrl = `https://wa.me/${whatsappNumber}?text=${message}`;
 
   return (
     <div className="empty-state course-search-empty-state">
-      <span className="course-search-empty-icon" aria-hidden="true">{icon}</span>
+      <span className="course-search-empty-icon" aria-hidden="true"><Search size={20} /></span>
       <h3>No courses found</h3>
       <p className="course-search-empty-subtitle">Try a different course code or title.</p>
       <a className="course-search-help" href={whatsappUrl} target="_blank" rel="noopener noreferrer">

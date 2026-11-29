@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState, type ChangeEvent } from "react";
 import "./study-materials.css";
+import { redirectOnAdminUnauthorized } from "@/lib/admin-client";
 
 type MaterialType = "material" | "summary";
 type Course = {
@@ -13,6 +14,7 @@ type Course = {
 };
 
 async function readResponse(response: Response) {
+  redirectOnAdminUnauthorized(response);
   const contentType = response.headers.get("content-type") ?? "";
   if (!contentType.includes("application/json")) {
     throw new Error(response.status === 401 ? "Admin access required." : "The server returned an unexpected response.");

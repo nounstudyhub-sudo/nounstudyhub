@@ -14,62 +14,157 @@ type AdminStats = { users: number; courses: number; questions: number; attempts:
 type FlaggedQuestionCounts = { pendingCount: number; dismissedCount: number; deletedCount: number };
 type AdminCourse = { id: string; code: string; title: string; description: string; questionCount: number; materialPdfUrl?: string; summaryPdfUrl?: string };
 type AdminRequest = { request: { id: string; requestText: string; status: string; createdAt: string; userId: string }; user: { username: string } };
+type AdminUser = { username: string; email: string | null; matriculationNumber: string; phoneNumber: string | null; createdAt: string; isActive: boolean };
+type AdminLeaderboardRow = { username: string; average: number; attempts: number };
+type AdminSectionData = { users?: AdminUser[]; leaderboard?: AdminLeaderboardRow[]; requests?: AdminRequest[] };
 const adminNav = [{ key: "overview", label: "Dashboard", icon: "▦" }, { key: "users", label: "Users", icon: "◯" }, { key: "leaderboard", label: "Leaderboard", icon: "↗" }, { key: "courses", label: "Courses", icon: "▤" }, { key: "summaries", label: "Summaries", icon: "✦" }, { key: "questions", label: "Questions", icon: "≡" }, { key: "study-materials", label: "Study materials", icon: "▣" }, { key: "flagged-questions", label: "Flagged Questions", icon: "⚑" }, { key: "requests", label: "Requested Courses", icon: "＋" }];
 async function adminFetch(url: string, options?: RequestInit) {
   const response = await fetch(url, { ...options, headers: { "Content-Type": "application/json", ...(options?.headers ?? {}) } });
-  const contentType = response.headers.get("content-type") || "";
-  if (!contentType.includes("application/json")) throw new Error(response.status === 401 ? "UNAUTHORIZED" : "The server returned an unexpected response. Please try again.");
-  const data = await response.json();
   if (response.status === 401) throw new Error("UNAUTHORIZED");
+  if (response.status === 403) throw new Error("FORBIDDEN");
+  const contentType = response.headers.get("content-type") || "";
+  if (!contentType.includes("application/json")) throw new Error("The server returned an unexpected response. Please try again.");
+  const data = await response.json();
   return { ok: response.ok, status: response.status, data };
 }
 
-export default function AdminDashboardPage({ initialSection = "overview", studyMaterialCourseId }: { initialSection?: string; studyMaterialCourseId?: string }) { const router = useRouter(); const adminProfile = useAdminProfile(); const adminLabel = adminProfile.username?.trim() || adminProfile.email || "Admin"; const visibleAdminNav = adminProfile.role === "super_admin" ? adminNav : adminNav.filter((item) => item.key !== "users" && item.key !== "leaderboard"); const [section, setSection] = useState(initialSection); const [authLoading, setAuthLoading] = useState(true); const [sidebarOpen, setSidebarOpen] = useState(false); const [stats, setStats] = useState<AdminStats>({ users: 0, courses: 0, questions: 0, attempts: 0, pending: 0, flaggedPending: 0 }); const [courses, setCourses] = useState<AdminCourse[]>([]); const [requests, setRequests] = useState<AdminRequest[]>([]); const [recentUsers, setRecentUsers] = useState<{ username: string; matriculationNumber: string; createdAt: string }[]>([]); const [notifications, setNotifications] = useState<NotificationItem[]>([]); const [unreadNotificationCount, setUnreadNotificationCount] = useState(0); const [toast, setToast] = useState(""); const [courseForm, setCourseForm] = useState({ code: "", title: "", description: "" }); const [importForm, setImportForm] = useState({ courseId: "", year: "2026", csv: "" }); const [importErrors, setImportErrors] = useState<string[]>([]); const [users, setUsers] = useState<{ username: string; email: string | null; matriculationNumber: string; phoneNumber: string | null; createdAt: string; isActive: boolean }[]>([]); const [userSearch, setUserSearch] = useState(""); const [leaderboard, setLeaderboard] = useState<{ username: string; average: number; attempts: number }[]>([]);
+function isAdminAuthorizationError(error: unknown) {
+  return error instanceof Error && (error.message === "UNAUTHORIZED" || error.message === "FORBIDDEN");
+}
+
+export default function AdminDashboardPage({ initialSection = "overview", studyMaterialCourseId }: { initialSection?: string; studyMaterialCourseId?: string }) {
+  const router = useRouter();
+  const adminProfile = useAdminProfile();
+  const adminLabel = adminProfile.username?.trim() || adminProfile.email || "Admin";
+  const visibleAdminNav = adminProfile.role === "super_admin"
+    ? adminNav
+    : adminNav.filter((item) => item.key !== "users" && item.key !== "leaderboard");
+  const [section, setSection] = useState(initialSection);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [stats, setStats] = useState<AdminStats>({ users: 0, courses: 0, questions: 0, attempts: 0, pending: 0, flaggedPending: 0 });
+  const [courses, setCourses] = useState<AdminCourse[]>([]);
+  const [requests, setRequests] = useState<AdminRequest[]>([]);
+  const [recentUsers, setRecentUsers] = useState<{ username: string; matriculationNumber: string; createdAt: string }[]>([]);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [unreadNotificationCount, setUnreadNotificationCount] = useState(0);
+  const [toast, setToast] = useState("");
+  const [courseForm, setCourseForm] = useState({ code: "", title: "", description: "" });
+  const [importForm, setImportForm] = useState({ courseId: "", year: "2026", csv: "" });
+  const [importErrors, setImportErrors] = useState<string[]>([]);
+  const [users, setUsers] = useState<AdminUser[]>([]);
+  const [userSearch, setUserSearch] = useState("");
+  const [leaderboard, setLeaderboard] = useState<AdminLeaderboardRow[]>([]);
+
+  const handleRequestError = useCallback((error: unknown, fallback: string) => {
+    if (isAdminAuthorizationError(error)) {
+      router.replace("/admin/login");
+      return;
+    }
+    setToast(error instanceof Error ? error.message : fallback);
+    window.setTimeout(() => setToast(""), 3200);
+  }, [router]);
   const load = useCallback(async () => {
     const res = await adminFetch("/api/admin/dashboard");
-    if (!res.ok) throw new Error(res.status === 403 ? "FORBIDDEN" : "UNAUTHORIZED");
+    if (!res.ok) throw new Error(res.data.error || "Could not load dashboard data.");
     setStats(res.data.stats);
     setRecentUsers(res.data.recentUsers);
     setRequests(res.data.requests);
     const cr = await adminFetch("/api/admin/courses");
-    if (!cr.ok) throw new Error(cr.status === 403 ? "FORBIDDEN" : "UNAUTHORIZED");
+    if (!cr.ok) throw new Error(cr.data.error || "Could not load courses.");
     setCourses(cr.data.courses);
   }, []);
+
   useEffect(() => {
     let active = true;
     const timer = window.setTimeout(() => {
-      load().catch(() => {
-        if (active) router.replace("/admin/login");
-      }).finally(() => {
-        if (active) setAuthLoading(false);
+      load().catch((error) => {
+        if (active) handleRequestError(error, "Could not load dashboard data.");
       });
     }, 0);
-    return () => { active = false; window.clearTimeout(timer); };
-  }, [load, router]);
-  useEffect(() => {
-    if (authLoading) return;
-    const refresh = () => {
-      adminFetch("/api/admin/dashboard").then((res) => { if (res.ok) setStats(res.data.stats); }).catch(() => undefined);
-      adminFetch("/api/notifications").then((res) => { if (res.ok) { setNotifications(res.data.notifications || []); setUnreadNotificationCount(Number(res.data.unreadCount) || 0); } }).catch(() => undefined);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
     };
-    const initial = window.setTimeout(refresh, 0);
-    const interval = window.setInterval(refresh, 10000);
-    return () => { window.clearTimeout(initial); window.clearInterval(interval); };
-  }, [authLoading]);
-  useEffect(() => { if (authLoading) return; if (adminProfile.role === "super_admin" && section === "users") adminFetch("/api/admin/users").then((res) => { if (res.ok) setUsers(res.data.users || []); }).catch(() => undefined); if (adminProfile.role === "super_admin" && section === "leaderboard") adminFetch("/api/admin/leaderboard").then((res) => { if (res.ok) setLeaderboard(res.data.leaderboard || []); }).catch(() => undefined); if (section === "requests") adminFetch("/api/admin/requests").then((res) => { if (res.ok) setRequests(res.data.requests || []); }).catch(() => undefined); }, [section, authLoading, adminProfile.role]);
+  }, [handleRequestError, load]);
+
+  useEffect(() => {
+    let active = true;
+    const refreshDashboard = () => {
+      adminFetch("/api/admin/dashboard")
+        .then((res) => {
+          if (!res.ok) throw new Error(res.data.error || "Could not refresh dashboard data.");
+          if (active) setStats(res.data.stats);
+        })
+        .catch((error) => {
+          if (active) handleRequestError(error, "Could not refresh dashboard data.");
+        });
+    };
+    const refreshNotifications = () => {
+      adminFetch("/api/notifications")
+        .then((res) => {
+          if (!res.ok) throw new Error(res.data.error || "Could not refresh notifications.");
+          if (active) {
+            setNotifications(res.data.notifications || []);
+            setUnreadNotificationCount(Number(res.data.unreadCount) || 0);
+          }
+        })
+        .catch((error) => {
+          if (active) handleRequestError(error, "Could not refresh notifications.");
+        });
+    };
+
+    refreshNotifications();
+    const interval = window.setInterval(() => {
+      refreshDashboard();
+      refreshNotifications();
+    }, 10000);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+    };
+  }, [handleRequestError]);
+
+  useEffect(() => {
+    let active = true;
+    const loadSection = (url: string, onSuccess: (data: AdminSectionData) => void, fallback: string) => {
+      adminFetch(url)
+        .then((res) => {
+          if (!res.ok) throw new Error(res.data.error || fallback);
+          if (active) onSuccess(res.data);
+        })
+        .catch((error) => {
+          if (active) handleRequestError(error, fallback);
+        });
+    };
+
+    if (adminProfile.role === "super_admin" && section === "users") {
+      loadSection("/api/admin/users", (data) => setUsers(data.users || []), "Could not load users.");
+    }
+    if (adminProfile.role === "super_admin" && section === "leaderboard") {
+      loadSection("/api/admin/leaderboard", (data) => setLeaderboard(data.leaderboard || []), "Could not load leaderboard.");
+    }
+    if (section === "requests") {
+      loadSection("/api/admin/requests", (data) => setRequests(data.requests || []), "Could not load requests.");
+    }
+
+    return () => { active = false; };
+  }, [adminProfile.role, handleRequestError, section]);
   const pageTitle = useMemo(() => section === "study-material-detail" ? "Study materials" : adminNav.find((item) => item.key === section)?.label || "Dashboard", [section]);
   const updateFlaggedCounts = useCallback(({ pendingCount }: FlaggedQuestionCounts) => {
     setStats((current) => current.flaggedPending === pendingCount ? current : { ...current, flaggedPending: pendingCount });
   }, []);
-  function notify(message: string) { setToast(message); setTimeout(() => setToast(""), 3200); }
+  const notify = useCallback((message: string) => {
+    setToast(message);
+    window.setTimeout(() => setToast(""), 3200);
+  }, []);
   async function createCourse() {
     try {
       const res = await adminFetch("/api/admin/courses", { method: "POST", body: JSON.stringify(courseForm) });
       if (!res.ok) throw new Error(res.data.error || "Could not create course.");
       setCourseForm({ code: "", title: "", description: "" });
       notify("Course created successfully.");
-      load().catch(() => notify("Course created, but dashboard data could not be refreshed."));
-    } catch (error) { notify(error instanceof Error ? error.message : "Could not create course."); }
+      load().catch((error) => handleRequestError(error, "Course created, but dashboard data could not be refreshed."));
+    } catch (error) { handleRequestError(error, "Could not create course."); }
   }
   async function importCsv() {
     try {
@@ -81,8 +176,8 @@ export default function AdminDashboardPage({ initialSection = "overview", studyM
       setImportErrors([]);
       setImportForm((current) => ({ ...current, csv: "" }));
       notify(`${res.data.imported} questions imported successfully${res.data.invalid ? ` · ${res.data.invalid} invalid rows skipped: ${(res.data.errors ?? []).join(" ")}` : ""}.`);
-      load().catch(() => notify("Questions imported, but dashboard data could not be refreshed."));
-    } catch (error) { notify(error instanceof Error ? error.message : "Question import failed."); }
+      load().catch((error) => handleRequestError(error, "Questions imported, but dashboard data could not be refreshed."));
+    } catch (error) { handleRequestError(error, "Question import failed."); }
   }
   async function updateRequest(id: string, status: string) {
     try {
@@ -90,8 +185,8 @@ export default function AdminDashboardPage({ initialSection = "overview", studyM
       if (!res.ok) throw new Error(res.data.error || `Could not ${status.toLowerCase()} request.`);
       setRequests((current) => current.map((item) => item.request.id === id && res.data.request ? { ...item, request: { ...item.request, ...res.data.request } } : item));
       notify(`Request ${status.toLowerCase()}.`);
-      load().catch(() => notify(`Request ${status.toLowerCase()}, but dashboard data could not be refreshed.`));
-    } catch (error) { notify(error instanceof Error ? error.message : `Could not ${status.toLowerCase()} request.`); }
+      load().catch((error) => handleRequestError(error, `Request ${status.toLowerCase()}, but dashboard data could not be refreshed.`));
+    } catch (error) { handleRequestError(error, `Could not ${status.toLowerCase()} request.`); }
   }
   async function selectNotification(notification: NotificationItem) {
     try {
@@ -103,7 +198,7 @@ export default function AdminDashboardPage({ initialSection = "overview", studyM
       }
       if (notification.link) router.push(notification.link);
     } catch (error) {
-      notify(error instanceof Error ? error.message : "Could not open this notification.");
+      handleRequestError(error, "Could not open this notification.");
     }
   }
   async function logout() {
@@ -113,10 +208,9 @@ export default function AdminDashboardPage({ initialSection = "overview", studyM
       router.replace("/admin/login");
       router.refresh();
     } catch (error) {
-      notify(error instanceof Error ? error.message : "Could not sign out. Please try again.");
+      handleRequestError(error, "Could not sign out. Please try again.");
     }
   }
-  if (authLoading) return <div className="admin-auth-state" role="status"><span className="loader"/> Restoring your admin session…</div>;
   return <div className="admin-shell">
     <aside className={`admin-sidebar ${sidebarOpen ? "open" : ""}`}>
       <div className="admin-brand"><span className="brand-mark">N</span><div><strong>NounStudyHub</strong><small>Admin console</small></div><button className="admin-sidebar-close" onClick={() => setSidebarOpen(false)} aria-label="Close menu">×</button></div>
@@ -139,7 +233,7 @@ export default function AdminDashboardPage({ initialSection = "overview", studyM
         {section === "modules" && <ModulesSection courses={courses} onModules={(id) => router.push(`/admin/modules/${id}`)}/>}
         {section === "users" && <UsersSection users={users} query={userSearch} setQuery={setUserSearch}/>}
         {section === "requests" && <RequestsSection requests={requests} onUpdate={updateRequest}/>}
-        {section === "leaderboard" && <AdminLeaderboard rows={leaderboard}/>}
+        {section === "leaderboard" && <AdminLeaderboard rows={leaderboard} onRequestError={handleRequestError}/>}
       </div>
     </main>
     {sidebarOpen && <div className="admin-backdrop" onClick={() => setSidebarOpen(false)} />}
@@ -184,7 +278,7 @@ function RequestsSection({ requests, onUpdate }: { requests: AdminRequest[]; onU
   }
   return <><div className="admin-section-intro"><div><h2>Requested courses</h2><p>Listen to what students want to study next.</p></div></div><div className="admin-panel admin-requests-table">{requests.map((item) => <div className="admin-request-full" key={item.request.id}><div><strong>{item.request.requestText}</strong><small>{item.user.username} · {new Date(item.request.createdAt).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })}</small></div><span className={`admin-status ${item.request.status.toLowerCase()}`}>{item.request.status}</span><div className="request-actions"><button disabled={pendingId !== null || item.request.status !== "Pending"} onClick={() => void decide(item.request.id, "Approved")}>{pendingId === item.request.id ? "Saving…" : "Approve"}</button><button disabled={pendingId !== null || item.request.status !== "Pending"} onClick={() => void decide(item.request.id, "Declined")}>{pendingId === item.request.id ? "Saving…" : "Decline"}</button></div></div>)}{!requests.length && <div className="admin-empty">No course requests to review.</div>}</div></>;
 }
-function AdminLeaderboard({ rows }: { rows: { username: string; average: number; attempts: number }[] }) {
+function AdminLeaderboard({ rows, onRequestError }: { rows: AdminLeaderboardRow[]; onRequestError: (error: unknown, fallback: string) => void }) {
   const [period, setPeriod] = useState<"this_month" | "last_month">("this_month");
   const [periodRows, setPeriodRows] = useState(rows);
 
@@ -195,9 +289,9 @@ function AdminLeaderboard({ rows }: { rows: { username: string; average: number;
         if (!response.ok) throw new Error(response.data.error || "Could not load leaderboard.");
         if (active) setPeriodRows(response.data.leaderboard);
       })
-      .catch(() => { if (active) setPeriodRows([]); });
+      .catch((error) => { if (active) onRequestError(error, "Could not load leaderboard."); });
     return () => { active = false; };
-  }, [period]);
+  }, [onRequestError, period]);
 
   return <>
     <div className="admin-section-intro">

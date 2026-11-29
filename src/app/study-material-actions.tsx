@@ -14,17 +14,18 @@ function openPdf(url: string | null | undefined) {
   window.open(url, "_blank", "noopener,noreferrer");
 }
 
-export function StudyMaterialActions({ course }: { course: CourseStudyMaterials }) {
+export function StudyMaterialActions({ course, variant }: { course: CourseStudyMaterials; variant?: "course-card" }) {
+  const isCourseCard = variant === "course-card";
   const documents = [
     { label: "Course Material", url: course.materialPdfUrl },
     { label: "Summary", url: course.summaryPdfUrl },
   ];
 
-  return <div className="student-material-actions" aria-label="Study materials">
+  return <div className={`student-material-actions${isCourseCard ? " course-card-material-actions" : ""}`} aria-label="Study materials">
     {documents.map(({ label, url }) => {
       const available = Boolean(url?.trim());
       return <button
-        className={`student-material-action ${available ? "available" : "unavailable"}`}
+        className={`student-material-action ${available ? "available" : "unavailable"}${isCourseCard && label === "Summary" ? " course-card-summary" : ""}`}
         type="button"
         key={label}
         disabled={!available}
@@ -32,8 +33,20 @@ export function StudyMaterialActions({ course }: { course: CourseStudyMaterials 
         aria-label={available ? `Open ${label} PDF` : `${label} unavailable. Study material not uploaded yet.`}
         onClick={() => openPdf(url)}
       >
-        <span>{label}</span>
-        <strong>{available ? "Download PDF ↗" : "Unavailable"}</strong>
+        {isCourseCard ? (
+          <>
+            <span className="student-material-action-label">
+              <span aria-hidden="true">↓</span>
+              <span>{label === "Course Material" ? "Course material" : label}</span>
+            </span>
+            {!available && <small>Unavailable</small>}
+          </>
+        ) : (
+          <>
+            <span>{label}</span>
+            <strong>{available ? "Download PDF ↗" : "Unavailable"}</strong>
+          </>
+        )}
       </button>;
     })}
   </div>;

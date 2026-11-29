@@ -2,7 +2,6 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { Search } from "lucide-react";
 import { StudyMaterialActions, type CourseStudyMaterials } from "../study-material-actions";
 import PublicHeader from "../public-header";
 import SiteFooter from "../site-footer";
@@ -105,12 +104,12 @@ export default function CoursesPage() {
                 </div>
                 <div className="course-code">{course.code}</div>
                 <h3>{course.title}</h3>
-                <p>{course.description}</p>
+                {course.description?.trim() && <p>{course.description}</p>}
                 <div className="course-card-meta">
                   <span>{course.questionCount} questions</span>
                   <span>{course.moduleCount} modules</span>
                 </div>
-                <StudyMaterialActions course={course} />
+                <StudyMaterialActions course={course} variant="course-card" />
                 <div className="course-card-actions">
                   <Link className="button button-secondary" href="/signup">
                     View Course <span aria-hidden="true">→</span>
@@ -120,7 +119,7 @@ export default function CoursesPage() {
             ))}
           </div>
         ) : (
-          <CourseSearchEmptyState searchQuery={query} icon={<Search size={20} aria-hidden="true"/>}/>
+          <CourseSearchEmptyState searchQuery={query}/>
         )}
       </main>
       <SiteFooter />

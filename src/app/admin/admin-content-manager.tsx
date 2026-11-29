@@ -8,6 +8,7 @@ import { TrashIcon } from "../student-data-views";
 import csvPrompt from "./question-csv-prompt";
 import { getImportErrorMessage, QUESTION_CSV_HEADERS, stringifyQuestionCsv } from "@/lib/question-csv";
 import { normalizeStudyMarkdown } from "@/lib/markdown-headings";
+import { redirectOnAdminUnauthorized } from "@/lib/admin-client";
 
 type Section = "courses" | "summaries" | "questions";
 type Course = { id: string; code: string; title: string; description: string; moduleCount: number; unitCount: number; questionCount: number };
@@ -18,6 +19,7 @@ type Dialog = { mode: "add" | "edit" | "view"; unit?: Unit };
 
 async function adminRequest(url: string, options?: RequestInit) {
   const response = await fetch(url, { ...options, headers: { "Content-Type": "application/json", ...(options?.headers ?? {}) } });
+  redirectOnAdminUnauthorized(response);
   const data = await response.json();
   if (!response.ok) throw new Error(getImportErrorMessage(data, "The request could not be completed."));
   return data;
@@ -74,10 +76,12 @@ export default function AdminContentManager({ section, notify }: { section: Sect
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      adminRequest("/api/admin/courses").then((data) => setCourses(data.courses)).catch(() => undefined);
+      adminRequest("/api/admin/courses")
+        .then((data) => setCourses(data.courses))
+        .catch((error) => notify(error instanceof Error ? error.message : "Could not load courses."));
     }, 0);
     return () => window.clearTimeout(timer);
-  }, []);
+  }, [notify]);
 
   const sortedCourses = useMemo(() => [...courses].sort((a, b) => `${a.code} ${a.title}`.localeCompare(`${b.code} ${b.title}`)), [courses]);
   const matchingCourses = useMemo(() => {
@@ -245,6 +249,7 @@ export default function AdminContentManager({ section, notify }: { section: Sect
       const formData = new FormData();
       formData.append("file", file);
       const response = await fetch("/api/admin/convert-pdf", { method: "POST", body: formData });
+      redirectOnAdminUnauthorized(response);
       const data = await response.json() as { csv?: string; error?: string; chunks?: number };
       if (!response.ok) throw new Error(data.error || "PDF conversion failed.");
       if (typeof data.csv !== "string" || !data.csv.trim()) throw new Error("The PDF did not contain any complete questions to convert.");
