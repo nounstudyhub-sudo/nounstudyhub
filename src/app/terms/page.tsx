@@ -8,7 +8,7 @@ export const metadata: Metadata = {
 
 export default function TermsPage() {
   return (
-    <LegalShell title="Terms of Use" updated="September 2026">
+    <LegalShell title="Terms of Use" updated="September 2026" activePath="/terms">
       <p>
         Welcome to NounStudyHub. These Terms of Use (&ldquo;Terms&rdquo;) govern your access to and use of our study and mock examination platform. By creating an account or using NounStudyHub, you agree to these Terms. If you do not agree, please do not use the platform.
       </p>

@@ -13,8 +13,6 @@ export async function POST(request: Request) {
     if (password.length < 8) return Response.json({ error: "Password must be at least 8 characters." }, { status: 400 });
     if (!/^(?:NOUN?)?\d{9}$/.test(matriculationInput)) return Response.json({ error: "Invalid matriculation number format. Enter 9 digits, optionally prefixed with NOU or NOUN." }, { status: 400 });
     const matriculationNumber = `NOU${matriculationInput.replace(/^NOUN?/, "")}`;
-    const reservedAdmin = (process.env.ADMIN_USERNAME || "Khalifa").trim().toLowerCase();
-    if (username === reservedAdmin) return Response.json({ error: "Username already exists." }, { status: 409 });
     const existingUsername = await User.findOne({ username }).collation({ locale: "en", strength: 2 }).select("_id").lean();
     if (existingUsername) return Response.json({ error: "Account already exists." }, { status: 409 });
     const existingMatriculation = await User.findOne({ matriculationNumber }).select("_id").lean();

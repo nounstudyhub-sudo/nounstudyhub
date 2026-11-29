@@ -13,7 +13,7 @@ export async function GET(request: Request) {
       { code: { $regex: escapeRegex(query), $options: "i" } },
       { title: { $regex: escapeRegex(query), $options: "i" } },
     ] } : {};
-    const rows = await Course.find(query ? filter : {}).sort({ title: 1, code: 1 }).lean();
+    const rows = await Course.find(query ? filter : {}).sort({ code: 1 }).lean();
     const user = await getCurrentUser();
     const saved = user ? await Favorite.find({ userId: user.id }).select("courseId").lean() : [];
     const savedIds = new Set(saved.map((row) => idString(row.courseId)));

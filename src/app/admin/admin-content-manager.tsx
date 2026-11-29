@@ -1,10 +1,13 @@
 'use client';
 
 import { useEffect, useMemo, useState } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import "./admin-content.css";
 import { TrashIcon } from "../student-data-views";
 import csvPrompt from "./question-csv-prompt";
 import { getImportErrorMessage, QUESTION_CSV_HEADERS, stringifyQuestionCsv } from "@/lib/question-csv";
+import { normalizeStudyMarkdown } from "@/lib/markdown-headings";
 
 type Section = "courses" | "summaries" | "questions";
 type Course = { id: string; code: string; title: string; description: string; moduleCount: number; unitCount: number; questionCount: number };
@@ -27,6 +30,7 @@ export default function AdminContentManager({ section, notify }: { section: Sect
   const [selectedCourse, setSelectedCourse] = useState<Course | null>(null);
   const [modules, setModules] = useState<Module[]>([]);
   const [selectedModule, setSelectedModule] = useState<Module | null>(null);
+  const [selectedModuleToDelete, setSelectedModuleToDelete] = useState<Module | null>(null);
   const [units, setUnits] = useState<Unit[]>([]);
   const [banks, setBanks] = useState<Bank[]>([]);
   const [selectedBankToDelete, setSelectedBankToDelete] = useState<Bank | null>(null);
@@ -43,6 +47,7 @@ export default function AdminContentManager({ section, notify }: { section: Sect
   const [questionImportErrors, setQuestionImportErrors] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [convertingPdf, setConvertingPdf] = useState(false);
 
   async function refreshCourses() {
     const data = await adminRequest("/api/admin/courses");
@@ -155,16 +160,18 @@ export default function AdminContentManager({ section, notify }: { section: Sect
     }, "Could not add module.");
   }
 
-  async function deleteModule(module: Module) {
-    if (!window.confirm(`Delete “${module.title}” and its units?`)) return;
+  async function deleteModule() {
+    if (!selectedModuleToDelete || saving) return;
+    const moduleToDelete = selectedModuleToDelete;
     await runMutation(async () => {
-      await adminRequest(`/api/admin/modules?id=${module.id}`, { method: "DELETE" });
-      setModules((current) => current.filter((item) => item.id !== module.id));
+      await adminRequest(`/api/admin/modules?id=${moduleToDelete.id}`, { method: "DELETE" });
+      setModules((current) => current.filter((item) => item.id !== moduleToDelete.id));
       await refreshAfterSave("Module deleted.", async () => {
         const data = await adminRequest(`/api/admin/modules?courseId=${selectedCourse?.id}`);
         setModules(data.modules);
         await refreshCourses();
       });
+      setSelectedModuleToDelete(null);
     }, "Could not delete module.");
   }
 
@@ -231,6 +238,25 @@ export default function AdminContentManager({ section, notify }: { section: Sect
     }, "Question import failed.");
   }
 
+  async function convertPdf(file: File | undefined) {
+    if (!file || convertingPdf) return;
+    setConvertingPdf(true);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      const response = await fetch("/api/admin/convert-pdf", { method: "POST", body: formData });
+      const data = await response.json() as { csv?: string; error?: string; chunks?: number };
+      if (!response.ok) throw new Error(data.error || "PDF conversion failed.");
+      if (typeof data.csv !== "string" || !data.csv.trim()) throw new Error("The PDF did not contain any complete questions to convert.");
+      setCsv(data.csv);
+      notify(`PDF converted${data.chunks ? ` in ${data.chunks} chunks` : ""}. Review the CSV before importing.`);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "PDF conversion failed.");
+    } finally {
+      setConvertingPdf(false);
+    }
+  }
+
   async function deleteBank() {
     if (!selectedBankToDelete || saving) return;
     const bank = selectedBankToDelete;
@@ -275,7 +301,7 @@ export default function AdminContentManager({ section, notify }: { section: Sect
         {section === "questions" && <button onClick={() => setShowQuestionImport((value) => !value)}>+ Add Questions</button>}
       </div>
       {busy && <div className="admin-empty">Loading…</div>}
-      {section === "summaries" && !selectedModule && <div className="admin-course-list">{modules.map((module, index) => <article className="admin-course-row" key={module.id}><button className="admin-course-row-main" onClick={() => void openModule(module)}><strong>{index + 1}. {module.title}</strong><small>{module.unitCount} units</small></button><button className="admin-icon-button admin-delete-button" aria-label={`Delete module ${module.title}`} title="Delete module" onClick={() => void deleteModule(module)}><TrashIcon/></button></article>)}{!modules.length && <div className="admin-empty">No modules added yet.</div>}</div>}
+      {section === "summaries" && !selectedModule && <div className="admin-course-list">{modules.map((module, index) => <article className="admin-course-row" key={module.id}><button className="admin-course-row-main" onClick={() => void openModule(module)}><strong>{index + 1}. {module.title}</strong><small>{module.unitCount} units</small></button><button className="admin-icon-button admin-delete-button" aria-label={`Delete module ${module.title}`} title="Delete module" onClick={() => setSelectedModuleToDelete(module)}><TrashIcon/></button></article>)}{!modules.length && <div className="admin-empty">No modules added yet.</div>}</div>}
       {section === "summaries" && selectedModule && <div className="admin-course-list">{units.map((unit, index) => <article className="admin-course-row" key={unit.id}><button className="admin-course-row-main" onClick={() => setDialog({ mode: "view", unit })}><strong>{index + 1}. {unit.title}</strong></button><div className="admin-row-actions"><button className="admin-icon-button" aria-label={`Edit ${unit.title}`} title="Edit unit" onClick={() => { setUnitForm({ title: unit.title, content: unit.content }); setDialog({ mode: "edit", unit }); }}>✎</button><button className="admin-icon-button admin-delete-button" aria-label={`Delete ${unit.title}`} title="Delete unit" onClick={() => void deleteUnit(unit)}><TrashIcon/></button></div></article>)}{!units.length && <div className="admin-empty">No units added yet.</div>}</div>}
       {section === "questions" && <>
         {showQuestionImport && <form className="admin-question-import" onSubmit={importQuestions}>
@@ -283,6 +309,8 @@ export default function AdminContentManager({ section, notify }: { section: Sect
           <label>Question year<input required type="number" min="1900" max="2200" value={questionYear} onChange={(event) => setQuestionYear(event.target.value)} /></label>
           {questionMode === "bulk" ? <>
             <label>CSV file<input type="file" accept=".csv,text/csv" onChange={async (event) => { const file = event.target.files?.[0]; if (file) setCsv(await file.text()); }} /></label>
+            <label>Convert question-bank PDF<input type="file" accept=".pdf,application/pdf" disabled={convertingPdf} onChange={(event) => { void convertPdf(event.target.files?.[0]); event.currentTarget.value = ""; }} /></label>
+            {convertingPdf && <div className="admin-saving-status" role="status">Converting PDF to CSV…</div>}
             <label className="admin-question-csv">CSV content<textarea required rows={7} value={csv} onChange={(event) => setCsv(event.target.value)} placeholder="question,questionType,optionA,optionB,optionC,optionD,correctAnswer,explanation" /></label>
             <div className="admin-prompt-helper"><strong>PDF to CSV prompt helper</strong><textarea readOnly rows={7} value={csvPrompt} /><button type="button" onClick={() => { void navigator.clipboard.writeText(csvPrompt).then(() => notify("Prompt copied.")); }}>Copy prompt</button></div>
           </> : <>
@@ -292,15 +320,38 @@ export default function AdminContentManager({ section, notify }: { section: Sect
             <label>Explanation<input value={singleQuestion.explanation} onChange={(event) => setSingleQuestion({ ...singleQuestion, explanation: event.target.value })} /></label>
           </>}
           {questionImportErrors.length > 0 && <div className="admin-import-errors" role="alert"><strong>Import needs attention:</strong><ul>{questionImportErrors.map((message, index) => <li key={`${index}-${message}`}>{message}</li>)}</ul></div>}
-          <button type="submit" disabled={saving}>{saving ? "Importing…" : `Import question${questionMode === "single" ? "" : "s"}`}</button>
+          <button type="submit" disabled={saving || convertingPdf}>{saving ? "Importing…" : convertingPdf ? "Converting PDF…" : `Import question${questionMode === "single" ? "" : "s"}`}</button>
         </form>}
         <div className="admin-course-list">{banks.map((bank, index) => <article className="admin-course-row" key={bank.id}><div className="admin-course-row-main"><strong>{index + 1}. {bank.year}</strong><small>{bank.questionCount} questions</small></div><button className="admin-icon-button admin-delete-button" aria-label={`Delete ${bank.year} question bank`} title="Delete question bank" onClick={() => setSelectedBankToDelete(bank)}><TrashIcon/></button></article>)}{!banks.length && <div className="admin-empty">No question banks added yet.</div>}</div>
       </>}
     </>}
     {dialog && <div className="admin-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setDialog(null); }}><section className="admin-modal" role="dialog" aria-modal="true" aria-labelledby="admin-modal-title"><button className="admin-modal-close" aria-label="Close dialog" onClick={() => setDialog(null)}>×</button>
-      {dialog.mode === "view" ? <><h2 id="admin-modal-title">{dialog.unit?.title}</h2><div className="admin-unit-content">{dialog.unit?.content}</div><button className="admin-modal-submit" onClick={() => setDialog(null)}>Close</button></> : section === "summaries" && selectedModule ? <form onSubmit={saveUnit}><h2 id="admin-modal-title">{dialog.mode === "edit" ? "Edit unit" : "Add unit"}</h2><label>Unit Title<input required maxLength={180} value={unitForm.title} onChange={(event) => setUnitForm({ ...unitForm, title: event.target.value })} /></label><label>Unit Contents<textarea required rows={10} value={unitForm.content} onChange={(event) => setUnitForm({ ...unitForm, content: event.target.value })} /></label><button className="admin-modal-submit" type="submit">Save Unit</button></form> : <form onSubmit={createModule}><h2 id="admin-modal-title">Add module</h2><label>Module title<input required maxLength={160} autoFocus value={moduleTitle} onChange={(event) => setModuleTitle(event.target.value)} placeholder="e.g. Introduction to Business" /></label><button className="admin-modal-submit" type="submit">Save Module</button></form>}
+      {dialog.mode === "view" ? <>
+        <h2 id="admin-modal-title">{dialog.unit?.title}</h2>
+        <div className="admin-unit-content"><ReactMarkdown remarkPlugins={[remarkGfm]}>{normalizeStudyMarkdown(dialog.unit?.content ?? "")}</ReactMarkdown></div>
+        <button className="admin-modal-submit" type="button" onClick={() => setDialog(null)}>Close</button>
+      </> : section === "summaries" && selectedModule ? <form onSubmit={saveUnit}>
+        <h2 id="admin-modal-title">{dialog.mode === "edit" ? "Edit unit" : "Add unit"}</h2>
+        <label>Unit Title<input required maxLength={180} value={unitForm.title} onChange={(event) => setUnitForm({ ...unitForm, title: event.target.value })} /></label>
+        <label>Unit Contents<textarea required rows={10} value={unitForm.content} onChange={(event) => setUnitForm({ ...unitForm, content: event.target.value })} /></label>
+        <button className="admin-modal-submit" type="submit">Save Unit</button>
+      </form> : <form onSubmit={createModule}>
+        <h2 id="admin-modal-title">Add module</h2>
+        <label>Module title<input required maxLength={160} autoFocus value={moduleTitle} onChange={(event) => setModuleTitle(event.target.value)} placeholder="e.g. Introduction to Business" /></label>
+        <button className="admin-modal-submit" type="submit">Save Module</button>
+      </form>}
     </section></div>}
     </fieldset>
+    {selectedModuleToDelete && <div className="admin-modal-backdrop admin-delete-modal-backdrop" onMouseDown={(event) => { if (!saving && event.target === event.currentTarget) setSelectedModuleToDelete(null); }}>
+      <section className="admin-modal admin-delete-confirm-modal admin-module-delete-modal" role="alertdialog" aria-modal="true" aria-labelledby="delete-module-title" aria-describedby="delete-module-description" aria-busy={saving}>
+        <h2 id="delete-module-title">Delete “{selectedModuleToDelete.title}” and all its units?</h2>
+        <p id="delete-module-description">This action cannot be undone.</p>
+        <div className="admin-delete-confirm-actions">
+          <button type="button" className="admin-delete-confirm-cancel" disabled={saving} onClick={() => setSelectedModuleToDelete(null)}>Cancel</button>
+          <button type="button" className="admin-delete-confirm-submit" disabled={saving} onClick={() => void deleteModule()}>{saving && <span className="admin-delete-spinner" aria-hidden="true" />}{saving ? "Deleting…" : "Delete"}</button>
+        </div>
+      </section>
+    </div>}
     {selectedBankToDelete && <div className="admin-modal-backdrop" onMouseDown={(event) => { if (!saving && event.target === event.currentTarget) setSelectedBankToDelete(null); }}>
       <section className="admin-modal admin-delete-confirm-modal" role="alertdialog" aria-modal="true" aria-labelledby="delete-bank-title" aria-describedby="delete-bank-description">
         <h2 id="delete-bank-title">Delete {selectedBankToDelete.year} question bank and all its questions?</h2>

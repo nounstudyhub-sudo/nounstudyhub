@@ -2,6 +2,7 @@ export type MockQuestionType = "MCQ" | "FBQ" | "TF";
 
 export type StoredMockQuestion = {
   _id: { toString(): string };
+  bankId?: { toString(): string };
   question: string;
   questionType?: string;
   optionA?: string | null;

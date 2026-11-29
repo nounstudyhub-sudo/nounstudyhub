@@ -1,0 +1,155 @@
+.page {
+  display: grid;
+  min-height: 100vh;
+  place-items: center;
+  padding: 28px 16px;
+  background: #fbfdfb;
+}
+
+.card {
+  width: 100%;
+  max-width: 448px;
+  padding: 32px;
+  border: 1px solid #e7ece7;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 2px 8px rgb(19 32 25 / 5%);
+}
+
+.googleBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 11px;
+  border-radius: 999px;
+  background: #ecfdf3;
+  color: #047857;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.googleMark {
+  display: grid;
+  width: 18px;
+  height: 18px;
+  place-items: center;
+  border-radius: 50%;
+  background: white;
+  color: #4285f4;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.card h1 {
+  margin: 22px 0 7px;
+  color: #132019;
+  font-family: var(--font-display), Georgia, serif;
+  font-size: 30px;
+  font-weight: 600;
+  letter-spacing: -.04em;
+  line-height: 1.15;
+}
+
+.subtitle {
+  margin: 0 0 25px;
+  color: #75817a;
+  font-size: 14px;
+}
+
+.form {
+  display: grid;
+  gap: 17px;
+}
+
+.form label {
+  display: grid;
+  gap: 7px;
+  color: #34443a;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.form input {
+  width: 100%;
+  min-width: 0;
+  padding: 12px 13px;
+  border: 1px solid #dfe7e1;
+  border-radius: 9px;
+  outline: none;
+  background: #fff;
+  color: #132019;
+  font-size: 14px;
+  font-weight: 400;
+}
+
+.form input::placeholder {
+  color: #9aa69e;
+}
+
+.form input:focus {
+  border-color: #0f8d5d;
+  box-shadow: 0 0 0 3px rgb(15 141 93 / 12%);
+}
+
+.claimPrompt {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid #d5e9d8;
+  border-radius: 10px;
+  background: #f3faf4;
+}
+
+.claimPrompt p {
+  margin: 0;
+  color: #42634d;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.error {
+  margin: 0;
+  color: #c2414b;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.submit {
+  width: 100%;
+  min-height: 46px;
+  margin-top: 3px;
+  border: 0;
+  border-radius: 9px;
+  background: #0f8d5d;
+  color: #fff;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 700;
+  transition: background .2s ease;
+}
+
+.submit:hover:not(:disabled) {
+  background: #076c46;
+}
+
+.submit:disabled {
+  cursor: wait;
+  opacity: .7;
+}
+
+.loading {
+  padding: 45px 0;
+  color: #75817a;
+  text-align: center;
+  font-size: 14px;
+}
+
+@media (max-width: 480px) {
+  .card {
+    padding: 26px 21px;
+  }
+
+  .card h1 {
+    font-size: 27px;
+  }
+}

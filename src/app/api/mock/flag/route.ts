@@ -2,6 +2,10 @@ import mongoose from "mongoose";
 import { connectToDatabase } from "@/db";
 import { Course, FlaggedQuestion, Notification, Question, QuestionBank, objectIdOrNull, withId } from "@/db/models";
 import { requireUser, safeText } from "@/lib/auth";
+import { processFlagAudit } from "@/lib/flag-question-audit";
+
+export const runtime = "nodejs";
+export const maxDuration = 60;
 
 export async function POST(request: Request) {
   try {
@@ -35,7 +39,7 @@ export async function POST(request: Request) {
     if (!course || !bank) return Response.json({ error: "Course or question-bank details could not be found." }, { status: 404 });
 
     const session = await mongoose.startSession();
-    let responseFlag: ReturnType<typeof withId> | null = null;
+    const responseFlag: { value: { id: string; [key: string]: unknown } | null } = { value: null };
     try {
       await session.withTransaction(async () => {
         const [flag] = await FlaggedQuestion.create([{
@@ -43,6 +47,8 @@ export async function POST(request: Request) {
           courseId: courseObjectId,
           userId: user.id,
           reason: safeText(reason, 160) || "Flagged during mock",
+          status: "raw_student_flag",
+          origin: "RAW_FALLBACK",
         }], { session });
         await Notification.create([{
           userId: null,
@@ -53,7 +59,7 @@ export async function POST(request: Request) {
           read: false,
           readAt: null,
         }], { session });
-        responseFlag = withId(flag.toObject());
+        responseFlag.value = withId(flag.toObject());
       });
     } catch (error) {
       if (error && typeof error === "object" && "code" in error && error.code === 11000) {
@@ -64,8 +70,16 @@ export async function POST(request: Request) {
     } finally {
       await session.endSession();
     }
-    if (!responseFlag) throw new Error("Flag submission transaction did not commit.");
-    return Response.json({ flag: responseFlag, alreadyFlagged: false }, { status: 201 });
+    const createdFlag = responseFlag.value;
+    if (!createdFlag) throw new Error("Flag submission transaction did not commit.");
+    let processedFlag = createdFlag;
+    try {
+      const audited = await processFlagAudit(createdFlag.id);
+      if (audited) processedFlag = withId(audited);
+    } catch (error) {
+      console.error(`[mock:flag] Could not process flag ${createdFlag.id}; preserving raw report (${error instanceof Error ? error.name : "unknown error"}).`);
+    }
+    return Response.json({ flag: processedFlag, alreadyFlagged: false }, { status: 201 });
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return Response.json({ error: "Please log in to flag a question." }, { status: 401 });
     return Response.json({ error: "Could not flag this question." }, { status: 500 });

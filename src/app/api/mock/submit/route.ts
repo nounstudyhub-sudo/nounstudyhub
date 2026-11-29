@@ -3,6 +3,9 @@ import { connectToDatabase } from "@/db";
 import { Course, MockAnswer, MockAttempt, Notification, idString, objectIdOrNull, withId } from "@/db/models";
 import { requireUser } from "@/lib/auth";
 
+export const runtime = "nodejs";
+export const maxDuration = 60;
+
 type MockResult = {
   id: string;
   userId: string;
@@ -24,7 +27,13 @@ export async function POST(request: Request) {
     const { attemptId, answers, timeUsed } = payload as Record<string, unknown>;
     if (typeof attemptId !== "string" || !objectIdOrNull(attemptId)) return Response.json({ error: "A valid mock attempt ID is required." }, { status: 400 });
     if (!Number.isInteger(timeUsed) || Number(timeUsed) < 1 || Number(timeUsed) > 86400) return Response.json({ error: "Time used must be a positive integer number of seconds." }, { status: 400 });
-    if (!answers || typeof answers !== "object" || Array.isArray(answers) || !Object.entries(answers).every(([id, value]) => id.length <= 64 && typeof value === "string" && value.length <= 2000)) return Response.json({ error: "Answers must be an object containing text values." }, { status: 400 });
+    if (!Array.isArray(answers) || answers.length > 100 || !answers.every((answer) =>
+      answer && typeof answer === "object" && !Array.isArray(answer) &&
+      typeof answer.questionId === "string" && answer.questionId.length <= 64 &&
+      typeof answer.selectedOption === "string" && answer.selectedOption.length <= 2000
+    )) return Response.json({ error: "Answers must be a list of question IDs and selected options." }, { status: 400 });
+    const submittedAnswers = new Map((answers as { questionId: string; selectedOption: string }[]).map(({ questionId, selectedOption }) => [questionId, selectedOption]));
+    if (submittedAnswers.size !== answers.length) return Response.json({ error: "Each question may only be answered once." }, { status: 400 });
     await connectToDatabase();
     const attemptObjectId = objectIdOrNull(attemptId);
     if (!attemptObjectId) return Response.json({ error: "Mock attempt not found." }, { status: 404 });
@@ -41,24 +50,30 @@ export async function POST(request: Request) {
         if (!attempt.submittedAt) {
           const answerRows = await MockAnswer.find({ attemptId: attempt._id }).session(session);
           if (!answerRows.length) throw new Error("No saved answers found for this attempt.");
-          const submitted = answers as Record<string, string>;
           let correct = 0;
           let unanswered = 0;
+          const answerUpdates = [];
           for (const row of answerRows) {
             const questionId = row.questionId.toString();
             const isFillInBlank = row.questionType === "FBQ";
-            const supplied = submitted[questionId];
+            const supplied = submittedAnswers.get(questionId);
+            const allowedOptions = row.questionType === "TF" ? ["A", "B"] : ["A", "B", "C", "D"];
             const selected = isFillInBlank
               ? typeof supplied === "string" && supplied.trim() ? supplied : null
-              : (row.questionType === "TF" ? ["A", "B"] : ["A", "B", "C", "D"]).includes(supplied) ? supplied : null;
+              : supplied && allowedOptions.includes(supplied) ? supplied : null;
             if (!selected) unanswered += 1;
             const isCorrect = isFillInBlank
               ? selected !== null && selected.trim().toLowerCase() === row.correctAnswer.trim().toLowerCase()
               : selected === row.correctAnswer;
             if (isCorrect) correct += 1;
-            row.selectedAnswer = selected;
-            await row.save({ session });
+            answerUpdates.push({
+              updateOne: {
+                filter: { _id: row._id },
+                update: { $set: { selectedAnswer: selected } },
+              },
+            });
           }
+          await MockAnswer.bulkWrite(answerUpdates, { session, ordered: false });
           attempt.correctAnswers = correct;
           attempt.unanswered = unanswered;
           attempt.percentage = attempt.totalQuestions ? Math.round((correct / attempt.totalQuestions) * 100) : 0;
@@ -83,5 +98,8 @@ export async function POST(request: Request) {
       await Notification.create({ userId: null, type: "admin", message: `${user.username} completed a ${result.totalQuestions}-question ${course?.code ?? "course"} mock with ${result.percentage}%.`, link: "/admin/dashboard" }).catch(() => undefined);
     }
     return Response.json({ result });
-  } catch { return Response.json({ error: "Could not submit mock." }, { status: 500 }); }
+  } catch (error) {
+    console.error("Could not submit mock.", error);
+    return Response.json({ error: "Could not submit mock." }, { status: 500 });
+  }
 }

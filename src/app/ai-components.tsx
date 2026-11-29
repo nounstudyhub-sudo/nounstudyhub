@@ -1,10 +1,14 @@
 "use client";
 
-import { FormEvent, useEffect, useRef, useState } from "react";
-import { stripMarkdownAsterisks } from "@/lib/ai-text";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Image from "next/image";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import { ArrowRight, BookOpen, ClipboardCheck, RefreshCw, Search, Sparkles, TrendingUp, Trash2, X } from "lucide-react";
 
-export type AiCourse = { id: string; code: string; title: string };
-type Message = { role: "user" | "assistant"; content: string };
+export type AiCourse = { id: string; code: string; title: string; favorite?: boolean };
+type ChatImage = { mimeType: string; data: string };
+type Message = { role: "user" | "assistant"; content: string; image?: ChatImage; createdAt?: string };
 type Usage = { used: number; limit: number; remaining: number; day: string };
 type PracticeQuestion = {
   question: string;
@@ -29,7 +33,7 @@ export function AiExplainButton({ attemptId, questionId }: { attemptId: string; 
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [explanation, setExplanation] = useState("");
-  const [authoritativeAnswer, setAuthoritativeAnswer] = useState<{ letter: string; text: string; questionType: "MCQ" | "FBQ" | "TF" } | null>(null);
+  const [databaseAnswer, setDatabaseAnswer] = useState<{ letter: string; text: string; questionType: "MCQ" | "FBQ" | "TF" } | null>(null);
   const [studentAnswer, setStudentAnswer] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [usage, setUsage] = useState<Usage | null>(null);
@@ -40,9 +44,9 @@ export function AiExplainButton({ attemptId, questionId }: { attemptId: string; 
     setLoading(true);
     setError("");
     try {
-      const data = await requestAi<{ explanation: string; authoritativeAnswer: { letter: string; text: string; questionType: "MCQ" | "FBQ" | "TF" }; studentAnswer: string | null; usage: Usage }>("/api/ai/explain", { attemptId, questionId });
-      setExplanation(stripMarkdownAsterisks(data.explanation));
-      setAuthoritativeAnswer(data.authoritativeAnswer);
+      const data = await requestAi<{ explanation: string; databaseAnswer: { letter: string; text: string; questionType: "MCQ" | "FBQ" | "TF" }; studentAnswer: string | null; usage: Usage }>("/api/ai/explain", { attemptId, questionId });
+      setExplanation(data.explanation);
+      setDatabaseAnswer(data.databaseAnswer);
       setStudentAnswer(data.studentAnswer);
       setUsage(data.usage);
     } catch (requestError) {
@@ -57,7 +61,7 @@ export function AiExplainButton({ attemptId, questionId }: { attemptId: string; 
       ✦ {explanation ? "AI explanation" : "Explain with AI"}
     </button>
     {open && <div className="ai-inline-panel" role="status">
-      {loading ? <p>Preparing an explanation from your saved answer…</p> : error ? <p className="ai-error">{error}</p> : <><div className="ai-answer-source"><strong>Official answer: {authoritativeAnswer?.questionType !== "FBQ" ? `${authoritativeAnswer?.letter}. ` : ""}{authoritativeAnswer?.text}</strong><span>Your answer: {studentAnswer ?? "Unanswered"}</span></div><p>{explanation}</p>{usage && <small>{usage.remaining} AI requests remaining today</small>}</>}
+      {loading ? <p>Preparing an explanation from your saved answer…</p> : error ? <p className="ai-error">{error}</p> : <><div className="ai-answer-source"><strong>Database answer: {databaseAnswer?.questionType !== "FBQ" ? `${databaseAnswer?.letter}. ` : ""}{databaseAnswer?.text}</strong><span>Your answer: {studentAnswer ?? "Unanswered"}</span></div><div className="ai-review-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]} components={{ blockquote: ({ children }) => <blockquote className="ai-review-citation">{children}</blockquote>, table: ({ children }) => <div className="ai-markdown-table-wrap"><table>{children}</table></div> }}>{explanation}</ReactMarkdown></div>{usage && <small>{usage.remaining} AI requests remaining today</small>}</>}
     </div>}
   </div>;
 }
@@ -111,7 +115,7 @@ export function MockQuestionReview({ attemptId }: { attemptId: string }) {
       <h2>{question.question}</h2>
       {questionType !== "FBQ" && <div className="ai-question-options">{Object.entries(options).filter(([, text]) => text).map(([letter, text]) => <p key={letter}><strong>{letter}.</strong> {text}</p>)}</div>}
       <div className="review-answers"><div><small>Your answer</small><strong className={isCorrect ? "answer-good" : "answer-bad"}>{questionType !== "FBQ" && answer.selectedAnswer ? `${answer.selectedAnswer}. ` : ""}{selectedText ?? "Unanswered"}</strong></div><div><small>Correct answer · database</small><strong className="answer-good">{questionType !== "FBQ" ? `${answer.correctAnswer}. ` : ""}{correctText}</strong></div></div>
-      {question.explanation && <div className="review-explanation"><span className="icon">✎</span><div><small>Stored explanation</small><p>{question.explanation}</p></div></div>}
+      {question.explanation && <div className="review-explanation"><span className="icon">✎</span><div><small>Explanation</small><p>{question.explanation}</p></div></div>}
       <AiExplainButton attemptId={attemptId} questionId={answer.questionId}/>
     </article>;
   })}</div>;
@@ -119,18 +123,107 @@ export function MockQuestionReview({ attemptId }: { attemptId: string }) {
 
 export function AiStudyAssistant({ courses, initialCourseId = "" }: { courses: AiCourse[]; initialCourseId?: string }) {
   const [courseId, setCourseId] = useState(initialCourseId);
+  const [courseSearch, setCourseSearch] = useState("");
+  const [coursePickerOpen, setCoursePickerOpen] = useState(!initialCourseId);
+  const [activeChatCourseCodes, setActiveChatCourseCodes] = useState<string[]>([]);
+  const [chatCoursesError, setChatCoursesError] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
+  const [imageForContext, setImageForContext] = useState<ChatImage | null>(null);
   const [loading, setLoading] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(() => Boolean(initialCourseId && courses.some((course) => course.id === initialCourseId)));
   const [error, setError] = useState("");
   const [remaining, setRemaining] = useState<number | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const chatLogRef = useRef<HTMLDivElement>(null);
   const selectedCourse = courses.find((course) => course.id === courseId);
+  const selectedCourseCode = selectedCourse?.code ?? "";
+  const savedCourses = useMemo(() => courses.filter((course) => course.favorite), [courses]);
+  const otherCourses = useMemo(() => courses.filter((course) => !course.favorite), [courses]);
+  const matchingCourses = useMemo(() => {
+    const query = courseSearch.trim().toLowerCase();
+    return query ? courses.filter((course) => `${course.code} ${course.title}`.toLowerCase().includes(query)) : [];
+  }, [courseSearch, courses]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch("/api/study-assistant", { signal: controller.signal })
+      .then(async (response) => {
+        const data = await response.json().catch(() => ({})) as { courseCodes?: string[]; error?: string };
+        if (!response.ok) throw new Error(data.error || "Could not load active Study Assistant chats.");
+        if (!Array.isArray(data.courseCodes) || !data.courseCodes.every((code) => typeof code === "string")) {
+          throw new Error("The active Study Assistant chat list was invalid.");
+        }
+        return data.courseCodes;
+      })
+      .then((courseCodes) => {
+        if (!controller.signal.aborted) setActiveChatCourseCodes(courseCodes);
+      })
+      .catch((chatListError: unknown) => {
+        if (!controller.signal.aborted) setChatCoursesError(chatListError instanceof Error ? chatListError.message : "Could not load active chats.");
+      });
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    const log = chatLogRef.current;
+    if (!log) return;
+    log.scrollTo({ top: log.scrollHeight, behavior: "smooth" });
+  }, [messages, loading]);
+
+  useEffect(() => {
+    if (!selectedCourseCode) return;
+
+    const controller = new AbortController();
+    fetch(`/api/study-assistant/${encodeURIComponent(selectedCourseCode)}`, { signal: controller.signal })
+      .then(async (response) => {
+        const data = await response.json().catch(() => ({})) as { messages?: Message[]; error?: string };
+        if (!response.ok) throw new Error(data.error || "Could not load this course's chat history.");
+        if (!Array.isArray(data.messages)) throw new Error("The saved chat history response was invalid.");
+        return data.messages;
+      })
+      .then((savedMessages) => {
+        if (!controller.signal.aborted) setMessages(savedMessages);
+      })
+      .catch((historyError: unknown) => {
+        if (!controller.signal.aborted) {
+          setError(historyError instanceof Error ? historyError.message : "Could not load this course's chat history.");
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setHistoryLoading(false);
+      });
+
+    return () => controller.abort();
+  }, [selectedCourseCode]);
+
+  async function addImage(file: File) {
+    const allowedTypes = ["image/jpeg", "image/png", "image/webp", "image/gif"];
+    if (!allowedTypes.includes(file.type)) {
+      setError("Choose a JPEG, PNG, WebP, or GIF image.");
+      return;
+    }
+    if (file.size > 3 * 1024 * 1024) {
+      setError("Images must be 3 MB or smaller.");
+      return;
+    }
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("Could not read the image."));
+      reader.onerror = () => reject(new Error("Could not read the image."));
+      reader.readAsDataURL(file);
+    });
+    const separator = dataUrl.indexOf(",");
+    if (separator < 0) throw new Error("Could not read the image.");
+    setImageForContext({ mimeType: file.type, data: dataUrl.slice(separator + 1) });
+    setError("");
+  }
 
   async function send(event: FormEvent) {
     event.preventDefault();
     const content = input.trim();
-    if (!content || !selectedCourse || loading) return;
-    const nextMessages = [...messages, { role: "user" as const, content }];
+    if ((!content && !imageForContext) || !selectedCourse || loading) return;
+    const nextMessages = [...messages, { role: "user" as const, content: content || "Please describe this image.", ...(imageForContext ? { image: imageForContext } : {}) }];
     setMessages(nextMessages);
     setInput("");
     setLoading(true);
@@ -138,10 +231,25 @@ export function AiStudyAssistant({ courses, initialCourseId = "" }: { courses: A
     try {
       const data = await requestAi<{ reply: string; usage: Usage }>("/api/ai/chat", {
         courseId,
-        messages: nextMessages.slice(-20),
+        messages: nextMessages.slice(-20).map(({ role, content: messageContent }) => ({ role, content: messageContent })),
+        ...(imageForContext ? { image: imageForContext } : {}),
       });
       setMessages([...nextMessages, { role: "assistant", content: data.reply }]);
       setRemaining(data.usage.remaining);
+      try {
+        const saveResponse = await fetch(`/api/study-assistant/${encodeURIComponent(selectedCourse.code)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ userMessage: nextMessages[nextMessages.length - 1].content, assistantMessage: data.reply }),
+        });
+        const saved = await saveResponse.json().catch(() => ({})) as { error?: string };
+        if (!saveResponse.ok) throw new Error(saved.error || "Could not save this exchange.");
+        setActiveChatCourseCodes((current) => current.some((code) => code.toUpperCase() === selectedCourse.code.toUpperCase())
+          ? current
+          : [...current, selectedCourse.code]);
+      } catch (saveError) {
+        setError(`Your tutor replied, but this exchange could not be saved: ${saveError instanceof Error ? saveError.message : "Please try again."}`);
+      }
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "The tutor could not respond.");
     } finally {
@@ -149,61 +257,437 @@ export function AiStudyAssistant({ courses, initialCourseId = "" }: { courses: A
     }
   }
 
+  function handleChatKeyDown(event: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      event.currentTarget.form?.requestSubmit();
+    }
+  }
+
+  async function clearChat() {
+    if (!selectedCourse || !messages.length || loading || historyLoading) return;
+    if (!window.confirm(`Clear your Study Assistant chat for ${selectedCourse.code}? This cannot be undone.`)) return;
+    setError("");
+    try {
+      const response = await fetch(`/api/study-assistant/${encodeURIComponent(selectedCourse.code)}`, { method: "DELETE" });
+      const data = await response.json().catch(() => ({})) as { error?: string };
+      if (!response.ok) throw new Error(data.error || "Could not clear this course's chat.");
+      setMessages([]);
+      setImageForContext(null);
+      setActiveChatCourseCodes((current) => current.filter((code) => code.toUpperCase() !== selectedCourse.code.toUpperCase()));
+    } catch (clearError) {
+      setError(clearError instanceof Error ? clearError.message : "Could not clear this course's chat.");
+    }
+  }
+
+  function renderCourseOption(course: AiCourse) {
+    const hasActiveChat = activeChatCourseCodes.some((code) => code.toUpperCase() === course.code.toUpperCase());
+    return <button
+      type="button"
+      role="option"
+      aria-selected={course.id === courseId}
+      className={`ai-course-option ${course.id === courseId ? "selected" : ""}`}
+      key={course.id}
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={() => {
+        if (course.id === courseId) {
+          setCourseSearch("");
+          setCoursePickerOpen(false);
+          return;
+        }
+        setCourseId(course.id);
+        setMessages([]);
+        setHistoryLoading(true);
+        setImageForContext(null);
+        setError("");
+        setCourseSearch("");
+        setCoursePickerOpen(false);
+      }}
+    >
+      <span className="ai-course-option-icon">{course.code.slice(0, 1)}</span>
+      <span className="ai-course-option-details"><strong>{course.code}</strong><small>{course.title}</small></span>
+      {hasActiveChat && <span className="ai-active-chat-badge">Resume chat</span>}
+      {course.id === courseId && <span className="ai-course-selected-mark" aria-hidden="true">✓</span>}
+    </button>;
+  }
+
   return <section className="ai-tool-page">
     <div className="ai-tool-heading"><div className="eyebrow">STUDY ASSISTANT</div><h1>Ask your study tutor.</h1><p>Chat is grounded in stored course notes when available. Otherwise, it will identify when an answer is general background.</p></div>
-    <label className="ai-course-picker">Course<select value={courseId} disabled={loading} onChange={(event) => { setCourseId(event.target.value); setMessages([]); setError(""); }}><option value="">Choose a course</option>{courses.map((course) => <option value={course.id} key={course.id}>{course.code} · {course.title}</option>)}</select></label>
-    <div className="ai-chat-log" aria-live="polite">
-      {messages.length === 0 && <p className="ai-chat-empty">Choose a course and ask a study question to begin.</p>}
-      {messages.map((message, index) => <article className={`ai-chat-message ${message.role}`} key={`${message.role}-${index}`}><strong>{message.role === "user" ? "You" : "Study tutor"}</strong><p>{message.content}</p></article>)}
-      {loading && <div className="ai-chat-message assistant"><strong>Study tutor</strong><p>Thinking…</p></div>}
+    <div className="ai-course-picker" onBlur={(event) => {
+      const nextTarget = event.relatedTarget;
+      if (!(nextTarget instanceof Node) || !event.currentTarget.contains(nextTarget)) setCoursePickerOpen(false);
+    }}>
+      <label htmlFor="ai-course-search">Course</label>
+      <div className="ai-course-search-wrap">
+        <Search className="ai-course-search-icon" size={16} aria-hidden="true" />
+        <input
+          id="ai-course-search"
+          type="search"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-controls="ai-course-options"
+          aria-expanded={coursePickerOpen}
+          value={courseSearch}
+          placeholder="Search courses by code or title (e.g., BFN203, ECO231)..."
+          disabled={loading || historyLoading}
+          onFocus={() => setCoursePickerOpen(true)}
+          onChange={(event) => { setCourseSearch(event.target.value); setCoursePickerOpen(true); }}
+          onKeyDown={(event) => { if (event.key === "Escape") setCoursePickerOpen(false); }}
+          autoComplete="off"
+        />
+        {courseSearch && <button
+          type="button"
+          className="ai-course-search-clear"
+          aria-label="Clear course search"
+          title="Clear search"
+          disabled={loading || historyLoading}
+          onClick={() => { setCourseSearch(""); setCoursePickerOpen(true); document.getElementById("ai-course-search")?.focus(); }}
+        ><X size={15} aria-hidden="true" /></button>}
+      </div>
+      {coursePickerOpen && <div id="ai-course-options" className="ai-course-options" role="listbox" aria-label="Available courses">
+        {courseSearch.trim() ? matchingCourses.length
+          ? matchingCourses.map(renderCourseOption)
+          : <p className="ai-course-search-empty">No courses match your search.</p>
+          : <>
+              {savedCourses.length > 0 && <section className="ai-course-group" aria-label="Saved courses">
+                <h3>Saved Courses</h3>
+                {savedCourses.map(renderCourseOption)}
+              </section>}
+              <section className="ai-course-group" aria-label="All courses">
+                <h3>All Courses</h3>
+                {otherCourses.map(renderCourseOption)}
+                {!courses.length && <p className="ai-course-search-empty">No courses are available.</p>}
+              </section>
+            </>}
+      </div>}
+    </div>
+    <div className="ai-chat-toolbar">
+      <span>{selectedCourse ? `${selectedCourse.code} · ${selectedCourse.title}` : "Course chat"}</span>
+      <button type="button" className="ai-chat-clear" onClick={() => void clearChat()} disabled={!messages.length || loading || historyLoading} aria-label={`Clear chat for ${selectedCourse?.code ?? "selected course"}`} title="Clear chat">
+        <Trash2 size={15} aria-hidden="true" /> Clear chat
+      </button>
+    </div>
+    <div ref={chatLogRef} className="ai-chat-log" aria-live="polite">
+      {historyLoading && <p className="ai-chat-empty" role="status">Loading your saved chat…</p>}
+      {!historyLoading && messages.length === 0 && <p className="ai-chat-empty">{selectedCourse ? `Ask anything about ${selectedCourse.title}. Your chat history will be saved for this course.` : "Choose a course and ask a study question to begin."}</p>}
+      {messages.map((message, index) => <article className={`ai-chat-message ${message.role}`} key={`${message.role}-${index}`}>
+        <strong>{message.role === "user" ? "You" : "Study tutor"}</strong>
+        {message.image && <Image className="ai-chat-image" src={`data:${message.image.mimeType};base64,${message.image.data}`} alt="Image attached to the question" width={360} height={240} unoptimized />}
+        <div className="ai-chat-markdown">
+          {message.role === "assistant"
+            ? <ReactMarkdown remarkPlugins={[remarkGfm]} components={{
+                table: ({ children }) => <div className="ai-markdown-table-wrap"><table>{children}</table></div>,
+                a: ({ children, href }) => <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>,
+                code: ({ children, className }) => className
+                  ? <code className={`ai-code-block ${className}`}>{children}</code>
+                  : <code className="ai-inline-code">{children}</code>,
+              }}>{message.content}</ReactMarkdown>
+            : <p>{message.content}</p>}
+        </div>
+      </article>)}
+      {loading && <div className="ai-chat-message assistant ai-typing-message" role="status" aria-label="Study tutor is typing"><strong>Study tutor</strong><div className="ai-typing-indicator" aria-hidden="true"><span /><span /><span /></div></div>}
     </div>
     {error && <p className="ai-error" role="alert">{error}</p>}
+    {chatCoursesError && <p className="ai-error" role="alert">{chatCoursesError}</p>}
     {remaining !== null && <small className="ai-usage-note">{remaining} AI requests remaining today</small>}
-    <form className="ai-chat-form" onSubmit={send}><textarea value={input} onChange={(event) => setInput(event.target.value)} maxLength={3000} placeholder={selectedCourse ? `Ask about ${selectedCourse.code}…` : "Choose a course first"} disabled={!selectedCourse || loading} required/><button className="button" type="submit" disabled={!selectedCourse || loading || !input.trim()}>Send <span aria-hidden="true">→</span></button></form>
+    {imageForContext && <div className="ai-chat-image-context"><Image className="ai-chat-image" src={`data:${imageForContext.mimeType};base64,${imageForContext.data}`} alt="Image attached for tutor context" width={46} height={46} unoptimized /><span>Image attached for this question and follow-ups</span><button type="button" onClick={() => setImageForContext(null)} disabled={loading}>Remove image</button></div>}
+    <form className="ai-chat-form" onSubmit={send} onPaste={(event) => {
+      const image = Array.from(event.clipboardData.items).find((item) => item.type.startsWith("image/"));
+      if (image) {
+        event.preventDefault();
+        const file = image.getAsFile();
+        if (file) void addImage(file).catch((imageError: unknown) => setError(imageError instanceof Error ? imageError.message : "Could not read the image."));
+      }
+    }}>
+      <input ref={fileInputRef} className="ai-chat-file-input" type="file" accept="image/jpeg,image/png,image/webp,image/gif" disabled={!selectedCourse || loading} onChange={(event) => {
+        const file = event.target.files?.[0];
+        if (file) void addImage(file).catch((imageError: unknown) => setError(imageError instanceof Error ? imageError.message : "Could not read the image."));
+        event.currentTarget.value = "";
+      }} />
+      <textarea value={input} onChange={(event) => setInput(event.target.value)} onKeyDown={handleChatKeyDown} maxLength={3000} placeholder={selectedCourse ? `Ask about ${selectedCourse.code} or paste an image…` : "Choose a course first"} disabled={!selectedCourse || loading || historyLoading} />
+      <div className="ai-chat-actions"><button className="ai-chat-attach" type="button" onClick={() => fileInputRef.current?.click()} disabled={!selectedCourse || loading || historyLoading}>Attach image</button><button className="button" type="submit" disabled={!selectedCourse || loading || historyLoading || (!input.trim() && !imageForContext)}>Send <span aria-hidden="true">→</span></button></div>
+    </form>
   </section>;
 }
 
-export function AiPerformanceAnalysis() {
-  const [analysis, setAnalysis] = useState("");
-  const [courseResults, setCourseResults] = useState<{ course: string; attempts: number; averageScore: number; bestScore: number }[]>([]);
-  const [loading, setLoading] = useState(false);
+type PerformanceCourse = {
+  courseId: string;
+  courseCode: string;
+  courseTitle: string;
+  mockAverage: number | null;
+  aiPracticeAverage: number | null;
+  mockAttempts: number;
+  aiPracticeAttempts: number;
+  mockBest: number | null;
+  aiPracticeBest: number | null;
+  recentMockScores: number[];
+  recentAiPracticeScores: number[];
+  unitsRead: number;
+  totalUnits: number;
+  modulesRead: number;
+  totalModules: number;
+  unitPercent: number;
+  status: "Strong" | "Needs Attention" | "Critical";
+};
+
+type PerformanceData = {
+  overallScore: number | null;
+  averageMockScore: number | null;
+  averageAiPracticeScore: number | null;
+  totalMockAttempts: number;
+  totalAiPracticeAttempts: number;
+  unitsRead: number;
+  totalUnits: number;
+  coursesAnalyzed: number;
+  courseBreakdown: PerformanceCourse[];
+};
+
+type PerformanceFocusArea = {
+  courseCode: string;
+  topic: string;
+  reason: string;
+  priority: "High" | "Medium" | "Low";
+  courseId: string;
+  unitId: string | null;
+  moduleId: string | null;
+  unitTitle: string | null;
+};
+
+type PerformanceAnalysisCourse = {
+  courseCode: string;
+  courseTitle: string;
+  mockAverage: number | null;
+  aiPracticeAverage: number | null;
+  unitsRead: string;
+  status: "Strong" | "Needs Attention" | "Critical";
+};
+
+type PerformanceAnalysis = {
+  overallScore: number | null;
+  readinessLabel: string;
+  executiveSummary: string;
+  courseBreakdown: PerformanceAnalysisCourse[];
+  focusAreas: PerformanceFocusArea[];
+  keyThingsToRemember: { courseCode: string; concept: string; memoryHook: string }[];
+  actionPlan: string[];
+};
+
+function PerformanceProgress({ value }: { value: number }) {
+  const percent = Math.max(0, Math.min(100, value));
+  return <div className="performance-progress" role="progressbar" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}>
+    <span style={{ width: `${percent}%` }} />
+  </div>;
+}
+
+function PerformanceScore({ value }: { value: number | null }) {
+  return <>{value === null ? "—" : `${value}%`}</>;
+}
+
+function PerformanceTrend({ scores }: { scores: number[] }) {
+  if (!scores.length) return <span className="performance-trend-empty">No submitted attempts yet</span>;
+  return <div className="performance-trend" role="img" aria-label={`Recent scores: ${scores.join(", ")} percent`}>
+    {scores.slice(-5).map((score, index) => <span key={`${index}-${score}`} style={{ height: `${Math.max(8, Math.min(100, score))}%` }} />)}
+  </div>;
+}
+
+export function PerformanceDashboard({
+  onPracticeTopic,
+  onReadUnit,
+}: {
+  onPracticeTopic: (courseId: string, topic: string) => void;
+  onReadUnit: (courseId: string, moduleId: string, unitId: string) => void;
+}) {
+  const [data, setData] = useState<PerformanceData | null>(null);
+  const [analysis, setAnalysis] = useState<PerformanceAnalysis | null>(null);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [remaining, setRemaining] = useState<number | null>(null);
 
-  async function analyze() {
+  const analyze = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
-      const data = await requestAi<{ analysis: string; data: { courseResults: typeof courseResults }; usage: Usage }>("/api/ai/performance", {});
-      setAnalysis(data.analysis);
-      setCourseResults(data.data.courseResults);
-      setRemaining(data.usage.remaining);
+      const response = await fetch("/api/ai/performance", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const result = await response.json().catch(() => ({})) as {
+        data?: PerformanceData;
+        analysis?: PerformanceAnalysis;
+        usage?: Usage | null;
+        error?: string;
+      };
+      if (result.data) setData(result.data);
+      if (!response.ok) throw new Error(result.error || "Could not analyze your performance.");
+      if (!result.analysis || !result.data) throw new Error("The performance analysis response was incomplete. Please refresh and try again.");
+      setAnalysis(result.analysis);
+      setRemaining(result.usage?.remaining ?? null);
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Could not analyze your performance.");
     } finally {
       setLoading(false);
     }
-  }
+  }, []);
 
-  return <section className="ai-tool-page">
-    <div className="ai-tool-heading"><div className="eyebrow">YOUR STUDY DATA</div><h1>Analyze my performance</h1><p>Reviews your submitted mock results only. This analysis cannot change scores or records.</p></div>
-    <button className="button" type="button" onClick={analyze} disabled={loading}>{loading ? "Analyzing…" : "Analyze My Performance"} <span aria-hidden="true">→</span></button>
-    {error && <p className="ai-error" role="alert">{error}</p>}
-    {analysis && <div className="ai-analysis-results"><h2>Personalized feedback</h2><p>{analysis}</p>{courseResults.length > 0 && <><h3>Results used</h3><div className="ai-course-results">{courseResults.map((item) => <div key={item.course}><strong>{item.course}</strong><span>{item.averageScore}% average · {item.bestScore}% best · {item.attempts} mocks</span></div>)}</div></>}{remaining !== null && <small>{remaining} AI requests remaining today</small>}</div>}
+  useEffect(() => {
+    const timer = window.setTimeout(() => void analyze(), 0);
+    return () => window.clearTimeout(timer);
+  }, [analyze]);
+
+  return <section className="ai-tool-page performance-page">
+    <div className="ai-tool-heading performance-heading">
+      <div>
+        <div className="eyebrow">YOUR STUDY DATA</div>
+        <h1>Performance Analysis</h1>
+        <p>Comprehensive insights across your past-question mocks, AI practice sessions, and reading progress for your last 10 courses.</p>
+      </div>
+      <button className="performance-refresh" type="button" onClick={() => void analyze()} disabled={loading}>
+        <RefreshCw size={15} aria-hidden="true" className={loading ? "performance-spinning" : ""} />
+        {loading ? "Refreshing…" : "Refresh Analysis"}
+      </button>
+    </div>
+    {error && <p className="ai-error performance-error" role="alert">{error}</p>}
+    {loading && !data && <div className="performance-loading" role="status"><span className="loader" /> Gathering your recent study data…</div>}
+    {!loading && !data && <div className="empty-state"><h3>Performance data is unavailable</h3><p>Refresh the analysis to try again.</p></div>}
+    {data && <>
+      <section className="performance-summary-grid" aria-label="Performance summary">
+        <article className="performance-stat-card performance-overall-card">
+          <div className="performance-stat-label"><TrendingUp size={16} aria-hidden="true" /> Combined average</div>
+          <strong className="performance-stat-value"><PerformanceScore value={data.overallScore} /></strong>
+          <PerformanceProgress value={data.overallScore ?? 0} />
+          <small>{analysis?.readinessLabel ?? "AI readiness analysis unavailable"}</small>
+        </article>
+        <article className="performance-stat-card">
+          <div className="performance-stat-label"><ClipboardCheck size={16} aria-hidden="true" /> Mocks vs. AI practice</div>
+          <div className="performance-comparison">
+            <span><strong><PerformanceScore value={data.averageMockScore} /></strong><small>Standard mocks</small></span>
+            <span><strong><PerformanceScore value={data.averageAiPracticeScore} /></strong><small>AI practice</small></span>
+          </div>
+          <small>{data.totalMockAttempts} mock · {data.totalAiPracticeAttempts} AI practice attempts</small>
+        </article>
+        <article className="performance-stat-card">
+          <div className="performance-stat-label"><BookOpen size={16} aria-hidden="true" /> Reading coverage</div>
+          <strong className="performance-stat-value">{data.unitsRead}<span className="performance-stat-denominator"> / {data.totalUnits}</span></strong>
+          <PerformanceProgress value={data.totalUnits ? (data.unitsRead / data.totalUnits) * 100 : 0} />
+          <small>Units read across analyzed courses</small>
+        </article>
+        <article className="performance-stat-card">
+          <div className="performance-stat-label"><Sparkles size={16} aria-hidden="true" /> Active courses analyzed</div>
+          <strong className="performance-stat-value">{data.coursesAnalyzed}<span className="performance-stat-denominator"> / 10</span></strong>
+          <small>Most recently interacted courses</small>
+        </article>
+      </section>
+
+      <section className="performance-summary-card">
+        <div className="performance-summary-icon"><Sparkles size={17} aria-hidden="true" /></div>
+        <div>
+          <h2>Executive summary</h2>
+          <p>{analysis?.executiveSummary ?? "Your saved performance and reading metrics are shown below. The AI summary could not be generated; refresh to try again."}</p>
+        </div>
+      </section>
+
+      <section className="performance-section">
+        <div className="performance-section-heading">
+          <div><h2>Course-by-course performance</h2><p>Mock results, AI practice, and unit reading coverage.</p></div>
+        </div>
+        {!data.courseBreakdown.length
+          ? <div className="performance-empty-card"><h3>No recent courses to analyze</h3><p>Visit a course, read a unit, or complete a mock to start building your performance history.</p></div>
+          : <div className="performance-course-grid">{data.courseBreakdown.map((course) => <article className="performance-course-card" key={course.courseId}>
+            <div className="performance-course-header">
+              <div><span className="performance-course-code">{course.courseCode}</span><h3>{course.courseTitle}</h3></div>
+              <span className={`performance-status performance-status-${course.status.toLowerCase().replace(/\s+/g, "-")}`}>{course.status}</span>
+            </div>
+            <div className="performance-course-metrics">
+              <div className="performance-course-metric">
+                <div><span>Standard mocks</span><strong><PerformanceScore value={course.mockAverage} /></strong></div>
+                <PerformanceProgress value={course.mockAverage ?? 0} />
+                <small>{course.mockAttempts} attempt{course.mockAttempts === 1 ? "" : "s"} · best <PerformanceScore value={course.mockBest} /></small>
+                <PerformanceTrend scores={course.recentMockScores} />
+              </div>
+              <div className="performance-course-metric">
+                <div><span>AI practice</span><strong><PerformanceScore value={course.aiPracticeAverage} /></strong></div>
+                <PerformanceProgress value={course.aiPracticeAverage ?? 0} />
+                <small>{course.aiPracticeAttempts} session{course.aiPracticeAttempts === 1 ? "" : "s"} · best <PerformanceScore value={course.aiPracticeBest} /></small>
+                <PerformanceTrend scores={course.recentAiPracticeScores} />
+              </div>
+              <div className="performance-course-metric">
+                <div><span>Units read</span><strong>{course.unitsRead} / {course.totalUnits}</strong></div>
+                <PerformanceProgress value={course.unitPercent} />
+                <small>{course.modulesRead} / {course.totalModules} modules visited</small>
+              </div>
+            </div>
+          </article>)}</div>}
+      </section>
+
+      {analysis ? <section className="performance-section">
+        <div className="performance-section-heading"><div><h2>Areas to concentrate more on</h2><p>Prioritized from your recent scores, missed questions, and reading gaps.</p></div></div>
+        {analysis.focusAreas.length
+          ? <div className="performance-focus-grid">{analysis.focusAreas.map((focus, index) => {
+            const unitId = focus.unitId;
+            const moduleId = focus.moduleId;
+            return <article className={`performance-focus-card performance-focus-${focus.priority.toLowerCase()}`} key={`${focus.courseCode}-${focus.topic}-${index}`}>
+              <div className="performance-focus-top"><span>{focus.courseCode}</span><span>{focus.priority} priority</span></div>
+              <h3>{focus.topic}</h3><p>{focus.reason}</p>
+              <div className="performance-shortcuts">
+                <button type="button" onClick={() => onPracticeTopic(focus.courseId, focus.topic)}>Practice Topic <ArrowRight size={14} aria-hidden="true" /></button>
+                {unitId && moduleId && <button type="button" onClick={() => onReadUnit(focus.courseId, moduleId, unitId)}>Read {focus.unitTitle ? `“${focus.unitTitle}”` : "Unit"} <ArrowRight size={14} aria-hidden="true" /></button>}
+              </div>
+            </article>;
+          })}</div>
+          : <div className="performance-empty-card"><h3>No urgent focus areas identified</h3><p>Keep alternating between reading and practice to maintain your progress.</p></div>}
+      </section> : <section className="performance-section">
+        <div className="performance-section-heading"><div><h2>Areas to concentrate more on</h2><p>AI focus recommendations are unavailable until analysis succeeds.</p></div></div>
+        <div className="performance-empty-card"><h3>Could not generate focus areas</h3><p>Your performance data is still available above. Refresh the analysis to try again.</p></div>
+      </section>}
+
+      {analysis ? <section className="performance-section">
+        <div className="performance-section-heading"><div><h2>Key things to remember</h2><p>High-yield reminders for concepts appearing in your recent study.</p></div></div>
+        {analysis.keyThingsToRemember.length
+          ? <div className="performance-memory-grid">{analysis.keyThingsToRemember.map((item, index) => <article className="performance-memory-card" key={`${item.courseCode}-${item.concept}-${index}`}>
+            <span>{item.courseCode}</span><h3>{item.concept}</h3><p>{item.memoryHook}</p>
+          </article>)}</div>
+          : <div className="performance-empty-card"><h3>Your revision reminders will appear here</h3><p>Complete more practice sessions to get concise, relevant memory hooks.</p></div>}
+      </section> : <section className="performance-section">
+        <div className="performance-section-heading"><div><h2>Key things to remember</h2><p>Memory cards are based on your AI analysis.</p></div></div>
+        <div className="performance-empty-card"><h3>Memory cards are unavailable</h3><p>Refresh the analysis to generate study reminders from your recent results.</p></div>
+      </section>}
+
+      {analysis ? <section className="performance-section performance-plan-section">
+        <div className="performance-section-heading"><div><h2>Recommended next steps</h2><p>A practical plan based on your latest activity.</p></div></div>
+        <ol className="performance-action-plan">{analysis.actionPlan.map((step, index) => <li key={`${index}-${step}`}><span>{String(index + 1).padStart(2, "0")}</span><p>{step}</p></li>)}</ol>
+        {remaining !== null && <small className="ai-usage-note">{remaining} AI requests remaining today</small>}
+        <button className="performance-refresh performance-refresh-bottom" type="button" onClick={() => void analyze()} disabled={loading}>
+          <RefreshCw size={15} aria-hidden="true" className={loading ? "performance-spinning" : ""} />
+          {loading ? "Refreshing…" : "Refresh Analysis"}
+        </button>
+      </section> : <section className="performance-section performance-plan-section">
+        <div className="performance-section-heading"><div><h2>Recommended next steps</h2><p>Refresh when AI recommendations are available.</p></div></div>
+        <button className="performance-refresh" type="button" onClick={() => void analyze()} disabled={loading}>
+          <RefreshCw size={15} aria-hidden="true" className={loading ? "performance-spinning" : ""} />
+          {loading ? "Refreshing…" : "Refresh Analysis"}
+        </button>
+      </section>}
+      <p className="performance-readonly-note">This analysis uses your saved study activity and does not change mock scores or account records.</p>
+    </>}
   </section>;
 }
 
 export function AiPracticePanel({
   courses,
+  initialCourseId = "",
+  initialTopic = "",
   onSubmitted,
   onOpenReview,
 }: {
   courses: AiCourse[];
+  initialCourseId?: string;
+  initialTopic?: string;
   onSubmitted: (attemptId: string, result: { totalQuestions: number; correctAnswers: number; unanswered: number; percentage: number; timeUsed: number }, courseId: string) => void;
   onOpenReview: () => void;
 }) {
-  const [courseId, setCourseId] = useState("");
-  const [topic, setTopic] = useState("");
+  const [courseId, setCourseId] = useState(initialCourseId);
+  const [topic, setTopic] = useState(initialTopic);
   const [count, setCount] = useState("10");
   const [questionType, setQuestionType] = useState<"MCQ" | "FBQ" | "MIXED">("MIXED");
   const [questions, setQuestions] = useState<PracticeQuestion[]>([]);
@@ -325,7 +809,7 @@ export function AiPracticePanel({
           <strong>Questions</strong>
           <small>{answeredCount} of {questions.length} answered</small>
           <div className="question-dots">
-            {questions.map((item, index) => <button type="button" key={index} aria-label={`Go to question ${index + 1}${answers[index]?.trim() ? ", answered" : ""}`} aria-current={currentQuestion === index ? "step" : undefined} className={`${currentQuestion === index ? "current" : ""} ${answers[index]?.trim() ? "answered" : ""}`} onClick={() => setCurrentQuestion(index)}>{index + 1}</button>)}
+            {questions.map((item, index) => <button type="button" key={index} aria-label={`Go to question ${index + 1}${answers[index]?.trim() ? ", answered" : ""}`} aria-current={currentQuestion === index ? "step" : undefined} className={`${currentQuestion === index ? "current" : ""} ${answers[index]?.trim() ? "answered" : ""}`.trim()} onClick={() => setCurrentQuestion(index)}>{index + 1}</button>)}
           </div>
         </section>
         <button className="button ai-practice-submit-button ai-practice-submit-bottom" type="button" onClick={submitPractice} disabled={submitting}>{submitting ? "Saving results…" : "Submit Practice"}</button>
@@ -333,7 +817,7 @@ export function AiPracticePanel({
       <main className="question-stage ai-practice-stage">
         <div className="question-topline">
           <span>QUESTION {String(currentQuestion + 1).padStart(2, "0")} <b>/ {String(questions.length).padStart(2, "0")}</b></span>
-          <span>AI PRACTICE · {topic.trim()}</span>
+          <span className="text-xs font-medium px-2 py-0.5 rounded bg-slate-100 text-slate-600">Generated by AI</span>
         </div>
         <div className="question-card ai-practice-question-card">
           <span className="question-type-label">{question.questionType === "FBQ" ? "FILL IN THE BLANK" : question.questionType === "TF" ? "TRUE / FALSE" : "MULTIPLE CHOICE"}</span>
@@ -382,7 +866,7 @@ export function AiPracticePanel({
           <strong>Questions</strong>
           <small>{answeredCount} of {questions.length} answered</small>
           <div className="question-dots">
-            {questions.map((item, index) => <button type="button" key={index} aria-label={`Go to question ${index + 1}${answers[index]?.trim() ? ", answered" : ""}`} aria-current={currentQuestion === index ? "step" : undefined} className={`${currentQuestion === index ? "current" : ""} ${answers[index]?.trim() ? "answered" : ""}`} onClick={() => setCurrentQuestion(index)}>{index + 1}</button>)}
+            {questions.map((item, index) => <button type="button" key={index} aria-label={`Go to question ${index + 1}${answers[index]?.trim() ? ", answered" : ""}`} aria-current={currentQuestion === index ? "step" : undefined} className={`${currentQuestion === index ? "current" : ""} ${answers[index]?.trim() ? "answered" : ""}`.trim()} onClick={() => setCurrentQuestion(index)}>{index + 1}</button>)}
           </div>
         </section>
         <button className="button ai-practice-submit-button ai-practice-submit-bottom ai-practice-mobile-submit" type="button" onClick={submitPractice} disabled={submitting}>{submitting ? "Saving results…" : "Submit Practice"}</button>

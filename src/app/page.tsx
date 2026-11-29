@@ -1,17 +1,39 @@
 'use client';
 
-import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import ReviewView from "./review-view";
-import { AiPerformanceAnalysis, AiPracticePanel, AiStudyAssistant, MockQuestionReview, type AiCourse } from "./ai-components";
+import { AiPracticePanel, AiStudyAssistant, MockQuestionReview, PerformanceDashboard, type AiCourse } from "./ai-components";
 import { ExitIcon, NotificationCenter, StudentCourseContent, StudentDashboard, StudentHistory, StudentProfile, StudentRequests, type NotificationItem } from "./student-data-views";
+import { StudentStudyMaterialsPanel, type CourseStudyMaterials } from "./study-material-actions";
+import LeaderboardRankPopup from "./leaderboard-rank-popup";
+import CourseSearchEmptyState from "./course-search-empty-state";
+import {
+  ArrowRight,
+  Bookmark,
+  BookOpen,
+  Bot,
+  ChartNoAxesCombined,
+  ClipboardList,
+  Eye,
+  EyeOff,
+  LayoutDashboard,
+  MessageSquarePlus,
+  Trophy,
+  UserRound,
+} from "lucide-react";
+import type { RankMilestoneType } from "@/lib/leaderboard-rank";
+import SiteFooter from "./site-footer";
+import { createClient as createSupabaseClient } from "@/lib/supabase/client";
+import landingHeroStyles from "./landing-hero.module.css";
 
 type User = { id: string; username: string; matriculationNumber: string; phoneNumber: string | null; role: string; isActive: boolean; createdAt: string };
-type Course = { id: string; code: string; title: string; description: string; questionCount: number; moduleCount?: number; favorite?: boolean };
+type Course = CourseStudyMaterials & { id: string; code: string; title: string; description: string; questionCount: number; moduleCount?: number; favorite?: boolean };
 type Attempt = { attempt: { id: string; type?: "PAST_QUESTION" | "AI_PRACTICE"; totalQuestions: number; correctAnswers: number; unanswered?: number; percentage: number; startedAt: string; timeUsed: number }; course: Course };
-type MockQuestion = { id: string; position: number; questionType: "MCQ" | "FBQ" | "TF"; question: string; options?: Partial<Record<"A" | "B" | "C" | "D", string | null>> };
+type MockQuestion = { id: string; position: number; questionType: "MCQ" | "FBQ" | "TF"; question: string; year?: string | number | null; options?: Partial<Record<"A" | "B" | "C" | "D", string | null>> };
 type LeaderboardData = { period: string; rows: { rank: number; username: string; shared: number; average: number; attempts: number }[]; forming: boolean; groupSize: number; bestShared: number; me: { username: string; average: number; attempts: number; rank: number | null; courses: number } };
-type AppView = "landing" | "login" | "signup" | "dashboard" | "courses" | "saved" | "course" | "setup" | "mock" | "result" | "review" | "history" | "requests" | "leaderboard" | "profile" | "contact" | "summary" | "ai-chat" | "ai-performance" | "ai-practice";
+type LeaderboardProgress = { currentRank: number | null; milestone: RankMilestoneType | null };
+type AppView = "landing" | "login" | "signup" | "dashboard" | "courses" | "saved" | "course" | "setup" | "mock" | "result" | "review" | "history" | "requests" | "leaderboard" | "study-materials" | "profile" | "contact" | "ai-chat" | "performance" | "ai-practice";
 
 const sampleCourses: Course[] = [
   { id: "sample-eco231", code: "ECO231", title: "Micro Economic Theory I", description: "Build a practical understanding of choice, markets, and the forces that shape economic decisions.", questionCount: 540 },
@@ -51,56 +73,110 @@ function Button({ children, variant = "primary", onClick, type = "button", class
 }
 
 function SearchField({ value, onChange, placeholder = "Search Courses", onFocus, id }: { value: string; onChange: (value: string) => void; placeholder?: string; onFocus?: () => void; id?: string }) {
-  return <label className="search-field"><Icon name="search"/><input id={id} value={value} onChange={(e) => onChange(e.target.value)} onFocus={onFocus} placeholder={placeholder} aria-label={placeholder}/><kbd>⌘ K</kbd></label>;
+  return <label className="search-field"><Icon name="search"/><input id={id} value={value} onChange={(e) => onChange(e.target.value)} onFocus={onFocus} placeholder={placeholder} aria-label={placeholder}/><span className="search-shortcut-badge">Search</span></label>;
 }
 
-function Landing({ onLogin, onSignup, onExplore }: { onLogin: () => void; onSignup: () => void; onExplore: () => void }) {
+function Landing() {
   return <div className="landing-page">
-    <nav className="public-nav container"><Logo/><div className="public-links"><Link href="#features">Why NounStudyHub</Link><Link href="#how">How it works</Link><Link href="#contact">Contact</Link></div><div className="nav-actions"><Button variant="ghost" onClick={onLogin}>Log in</Button><Button onClick={onSignup}>Create account <Icon name="arrow"/></Button></div></nav>
+    <nav className={`public-nav container ${landingHeroStyles.landingNav}`} aria-label="Main navigation">
+      <Logo/>
+      <div className={landingHeroStyles.landingNavLinks}>
+        <Link href="/why-nounstudyhub">Why NounStudyHub</Link>
+        <Link href="/copyright">Copyright</Link>
+        <Link href="/contact">Contact us</Link>
+      </div>
+      <div className="nav-actions">
+        <Link className="button button-ghost" href="/login">Login</Link>
+        <Link className="button" href="/signup">Create Account <Icon name="arrow"/></Link>
+      </div>
+    </nav>
     <main>
-      <section className="hero container">
+      <section className={`hero container ${landingHeroStyles.heroSplit}`}>
         <div className="hero-copy">
-          <div className="eyebrow"><span className="eyebrow-dot"/> THE SMARTER WAY TO STUDY</div>
+          <div className="eyebrow"><span className="eyebrow-dot"/> AI-POWERED EXAM PREP FOR NOUN STUDENTS</div>
           <h1>Study with purpose.<br/><em>Pass with confidence.</em></h1>
-          <p>One focused space for NOUN students to read better, practice smarter and see their progress grow — course by course.</p>
-          <div className="hero-actions"><Button onClick={onSignup}>Start learning free <Icon name="arrow"/></Button><Link className="button button-light" href="/courses"><Icon name="play"/> Explore courses</Link></div>
-          <div className="hero-proof"><div className="avatar-stack"><span>KA</span><span>TO</span><span>AM</span><span>+8k</span></div><div><strong>Trusted by focused students</strong><small>Join a growing study community</small></div></div>
+          <p>One focused space for NOUN students to read clear summaries, practise past-question mocks, and get instant explanations from your course-aware AI Tutor.</p>
+          <div className="hero-actions"><Link className="button" href="/signup">Start learning free <Icon name="arrow"/></Link><Link className="button button-light" href="/courses"><Icon name="play"/> Explore courses</Link></div>
+          <div className={landingHeroStyles.heroProof}>
+            <div className="avatar-stack" aria-hidden="true"><span>AD</span><span>MK</span><span>SA</span><span>+</span></div>
+            <div><strong>Trusted by focused students</strong><small>Join a growing study community</small></div>
+          </div>
         </div>
-        <div className="hero-visual">
-          <div className="hero-glow"/>
-          <div className="preview-window">
-            <div className="preview-top"><span className="preview-dots">•••</span><span>My learning space</span><span className="preview-notice"><Icon name="bell"/></span></div>
-            <div className="preview-inner"><div className="preview-welcome"><div><small>Tuesday, September 9</small><h3>Good morning, Khalifa <span>✦</span></h3></div><span className="preview-avatar">K</span></div>
-              <div className="preview-search"><Icon name="search"/> Search Courses <span>⌘ K</span></div>
-              <div className="preview-stats"><div><small>MOCKS COMPLETED</small><strong>12</strong><span className="positive">↗ 18%</span></div><div><small>AVERAGE SCORE</small><strong>82%</strong><span className="positive">↗ 6.4%</span></div></div>
-              <div className="preview-section-title"><strong>Continue studying</strong><small>View all →</small></div>
-              <div className="preview-course"><div className="course-icon course-icon-blue">E</div><div><strong>ECO231</strong><small>Micro Economic Theory I</small></div><div className="preview-progress"><i/><i/><i/><i/><i/><span>42/50</span></div><Icon name="arrow"/></div>
-              <div className="preview-section-title compact"><strong>Weekly progress</strong><small>Last 7 days</small></div><div className="mini-chart"><div className="chart-labels"><span>100%</span><span>50%</span><span>0%</span></div><div className="bars"><i style={{height:"38%"}}/><i style={{height:"56%"}}/><i style={{height:"47%"}}/><i style={{height:"72%"}}/><i style={{height:"66%"}}/><i style={{height:"84%"}}/><i style={{height:"62%"}}/></div><div className="chart-days"><span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span><span>S</span></div></div>
+        <div className={`hero-visual ${landingHeroStyles.heroVisual}`}>
+          <div className="hero-glow" aria-hidden="true"/>
+          <div className={`preview-window ${landingHeroStyles.dashboardPreview}`}>
+            <div className={`preview-top ${landingHeroStyles.previewBar}`}>
+              <span className={`preview-dots ${landingHeroStyles.previewDots}`} aria-hidden="true">● ● ●</span>
+              <span>nounstudyhub.online</span>
+              <span className="preview-notice"><span className="icon">⌑</span></span>
+            </div>
+            <div className={landingHeroStyles.dashboardLayout}>
+              <aside className={landingHeroStyles.dashboardSidebar} aria-label="Dashboard preview navigation">
+                <Link href="/" className={landingHeroStyles.dashboardBrand}><span className="brand-mark">N</span><span>NounStudyHub</span></Link>
+                <span className={landingHeroStyles.dashboardLabel}>STUDY SPACE</span>
+                <nav className={landingHeroStyles.dashboardSidebarNav}>
+                  <Link className={landingHeroStyles.selected} href="/dashboard"><LayoutDashboard/><span>Overview</span></Link>
+                  <Link href="/courses"><BookOpen/><span>All courses</span></Link>
+                  <Link href="/dashboard"><Bookmark/><span>Saved courses</span></Link>
+                  <Link href="/dashboard"><Bot/><span>Study assistant</span></Link>
+                  <Link href="/dashboard"><ChartNoAxesCombined/><span>Performance</span></Link>
+                  <Link href="/dashboard"><MessageSquarePlus/><span>AI practice</span></Link>
+                  <Link href="/dashboard"><ClipboardList/><span>Mock history</span></Link>
+                  <Link href="/dashboard/leaderboard"><Trophy/><span>Leaderboard</span></Link>
+                </nav>
+                <span className={`${landingHeroStyles.dashboardLabel} ${landingHeroStyles.yourSpaceLabel}`}>YOUR SPACE</span>
+                <nav className={landingHeroStyles.dashboardSidebarNav}>
+                  <Link href="/profile"><UserRound/><span>My Profile</span></Link>
+                  <Link href="/dashboard"><MessageSquarePlus/><span>Request a Course</span></Link>
+                  <Link href="/contact"><UserRound/><span>Contact Us</span></Link>
+                </nav>
+              </aside>
+              <div className={landingHeroStyles.dashboardMain}>
+                <div className={landingHeroStyles.dashboardWelcome}>
+                  <div><small>MONDAY, LET’S MAKE IT COUNT</small><h2>Welcome back, <span>khalifa</span></h2><p>Your next focused study session is waiting.</p></div>
+                  <span className={landingHeroStyles.dashboardAvatar}>K</span>
+                </div>
+                <div className={landingHeroStyles.dashboardStats}>
+                  <div className={landingHeroStyles.statCard}><span className={`${landingHeroStyles.statIcon} ${landingHeroStyles.mint}`}><ClipboardList/></span><small>Mocks completed</small><strong>31</strong></div>
+                  <div className={landingHeroStyles.statCard}><span className={`${landingHeroStyles.statIcon} ${landingHeroStyles.blue}`}><ChartNoAxesCombined/></span><small>Average score</small><strong>78<em>%</em></strong></div>
+                  <div className={landingHeroStyles.statCard}><span className={`${landingHeroStyles.statIcon} ${landingHeroStyles.sand}`}><Bookmark/></span><small>Saved courses</small><strong>9</strong></div>
+                </div>
+                <div className={landingHeroStyles.sectionHeading}><strong>Continue studying</strong><Link href="/courses">View courses <ArrowRight/></Link></div>
+                <Link href="/courses" className={landingHeroStyles.previewCourse}>
+                  <span className={landingHeroStyles.courseCode}>BFN</span>
+                  <span className={landingHeroStyles.courseInfo}><strong>BFN209 262</strong><small>Introduction to Finance</small><i><b/></i></span>
+                  <span className={landingHeroStyles.courseArrow}><ArrowRight/></span>
+                </Link>
+                <div className={`${landingHeroStyles.sectionHeading} ${landingHeroStyles.recentHeading}`}><strong>Recently attempted</strong><Link href="/dashboard">View history <ArrowRight/></Link></div>
+                <Link href="/dashboard" className={landingHeroStyles.previewAttempt}>
+                  <span className={landingHeroStyles.attemptIcon}><ClipboardList/></span>
+                  <span><strong>FIN201 · Mock 4</strong><small>Completed just now</small></span>
+                  <b>82%</b>
+                </Link>
+              </div>
             </div>
           </div>
-          <div className="float-card float-score"><span className="float-icon green"><Icon name="check"/></span><div><strong>Great progress!</strong><small>+12% this week</small></div></div>
-          <div className="float-card float-reminder"><span className="float-icon orange"><Icon name="clock"/></span><div><strong>Keep your streak</strong><small>2 days remaining</small></div></div>
         </div>
       </section>
-      <section className="logo-strip container"><span>BUILT FOR THE WAY YOU STUDY</span><div><strong>Course-first</strong><strong>Practice daily</strong><strong>Track your growth</strong><strong>Study together</strong></div></section>
-      <section id="features" className="feature-section container"><div className="section-heading centered"><div className="eyebrow">EVERYTHING IN ONE PLACE</div><h2>A calmer way to prepare.</h2><p>Less time searching. More time understanding what matters.</p></div><div className="feature-grid"><FeatureCard icon="book" title="Read with clarity" text="Course summaries and focused modules turn heavy topics into clear, useful notes." tone="mint"/><FeatureCard icon="chart" title="Practice with purpose" text="Past-question-based mocks help you build the confidence that comes from real practice." tone="blue"/><FeatureCard icon="spark" title="See your progress" text="Know what is improving, where to focus next, and how you compare with peers." tone="sand"/></div></section>
-      <section id="how" className="how-section"><div className="container how-grid"><div><div className="eyebrow">YOUR STUDY FLOW</div><h2>Small sessions.<br/><em>Real momentum.</em></h2><p>Find a course, understand the topic, test yourself and come back stronger. NounStudyHub keeps every step connected.</p><Button onClick={onSignup}>Build your study rhythm <Icon name="arrow"/></Button></div><div className="steps"><Step number="01" title="Discover a course" text="Search any course by its code or title."/><Step number="02" title="Learn the essentials" text="Move through clear modules and summaries."/><Step number="03" title="Put it to the test" text="Take a mock built from real past questions."/></div></div></section>
-      <section id="contact" className="landing-cta container"><div><div className="eyebrow">READY WHEN YOU ARE</div><h2>Your next confident attempt starts here.</h2></div><Button onClick={onSignup}>Create your free account <Icon name="arrow"/></Button></section>
+      <section id="features" className="feature-section container"><div className="section-heading centered"><div className="eyebrow">EVERYTHING IN ONE PLACE</div><h2>A calmer way to prepare.</h2><p>Less time searching. More time understanding what matters.</p></div><div className="feature-grid"><FeatureCard icon="book" title="Read with clarity" text="Course summaries and focused modules turn heavy topics into clear, useful notes." tone="mint" href="/why-nounstudyhub#read-with-clarity"/><FeatureCard icon="chart" title="Practice with purpose" text="Past-question-based mocks help you build the confidence that comes from real practice." tone="blue" href="/why-nounstudyhub#practice-with-purpose"/><FeatureCard icon="spark" title="See your progress" text="Know what is improving, where to focus next, and how you compare with peers." tone="sand" href="/why-nounstudyhub#see-your-progress"/></div></section>
+      <section id="how" className="how-section"><div className="container how-grid"><div><div className="eyebrow">YOUR STUDY FLOW</div><h2>Small sessions.<br/><em>Real momentum.</em></h2><p>Find a course, understand the topic, test yourself and come back stronger. NounStudyHub keeps every step connected.</p><Link className="button" href="/signup">Build your study rhythm <Icon name="arrow"/></Link></div><div className="steps"><Step number="01" title="Search Your Courses" text="Search any NOUN course by its code or title." href="/courses"/><Step number="02" title="Learn the essentials" text="Move through clear modules and summaries." href="/signup"/><Step number="03" title="Put it to the test" text="Take a mock built from real past questions." href="/login"/></div></div></section>
+      <section id="contact" className="landing-cta container"><div><div className="eyebrow">READY WHEN YOU ARE</div><h2>Your next confident attempt starts here.</h2></div><Link className="button" href="/signup">Create your free account <Icon name="arrow"/></Link></section>
     </main>
-    <footer className="public-footer container"><Logo/><div className="footer-links"><Link href="/terms">Terms of use</Link><Link href="/privacy">Privacy policy</Link><a href="mailto:nounstudyhub@gmail.com">Contact</a></div><span>© 2026 NounStudyHub · Made for NOUN students</span></footer>
+    <SiteFooter />
   </div>;
 }
-function FeatureCard({ icon, title, text, tone }: { icon: string; title: string; text: string; tone: string }) { return <article className="feature-card"><div className={`feature-icon ${tone}`}><Icon name={icon}/></div><h3>{title}</h3><p>{text}</p><Link href="#how">Learn more <Icon name="arrow"/></Link></article>; }
-function Step({ number, title, text }: { number: string; title: string; text: string }) { return <div className="step"><span>{number}</span><div><h3>{title}</h3><p>{text}</p></div><Icon name="check"/></div>; }
+function FeatureCard({ icon, title, text, tone, href }: { icon: string; title: string; text: string; tone: string; href: string }) { return <article className="feature-card"><div className={`feature-icon ${tone}`}><Icon name={icon}/></div><h3>{title}</h3><p>{text}</p><Link href={href}>Learn more <Icon name="arrow"/></Link></article>; }
+function Step({ number, title, text, href }: { number: string; title: string; text: string; href: string }) { return <Link href={href} className="step group"><span>{number}</span><div><h3>{title}</h3><p>{text}</p></div><Icon name="arrow"/></Link>; }
 
 function LegacyAuthScreen({ mode, setMode, onSuccess, onBackHome }: { mode: "login" | "signup"; setMode: (mode: "login" | "signup") => void; onSuccess: (user: User) => void; onBackHome: () => void }) {
-  const [isRecovery, setRecovery] = useState(false); const [username, setUsername] = useState(""); const [password, setPassword] = useState(""); const [matriculationNumber, setMatriculationNumber] = useState(""); const [newPassword, setNewPassword] = useState(""); const [confirmPassword, setConfirmPassword] = useState(""); const [available, setAvailable] = useState<boolean | null>(null); const [error, setError] = useState(""); const [loading, setLoading] = useState(false);
+  const [isRecovery, setRecovery] = useState(false); const [username, setUsername] = useState(""); const [password, setPassword] = useState(""); const [showPassword, setShowPassword] = useState(false); const [showConfirmPassword, setShowConfirmPassword] = useState(false); const [showNewPassword, setShowNewPassword] = useState(false); const [matriculationNumber, setMatriculationNumber] = useState(""); const [newPassword, setNewPassword] = useState(""); const [confirmPassword, setConfirmPassword] = useState(""); const [available, setAvailable] = useState<boolean | null>(null); const [error, setError] = useState(""); const [loading, setLoading] = useState(false);
   useEffect(() => { if (mode !== "signup" || username.length < 3) return; const timer = setTimeout(() => requestJson<{ available: boolean }>(`/api/auth/availability?username=${encodeURIComponent(username)}`).then((data) => setAvailable(data.available)).catch(() => setAvailable(null)), 250); return () => clearTimeout(timer); }, [username, mode]);
   async function submit(e: FormEvent) { e.preventDefault(); setError(""); if (mode === "signup" && password !== confirmPassword) { setError("Passwords do not match."); return; } if (isRecovery && newPassword.length < 8) { setError("New password must be at least 8 characters."); return; } if (isRecovery && newPassword !== confirmPassword) { setError("Passwords do not match."); return; } setLoading(true); try { const data = isRecovery ? await requestJson<{ user: User }>("/api/auth/recover", { method: "POST", body: JSON.stringify({ username, matriculationNumber, newPassword, confirmPassword }) }) : await requestJson<{ user: User }>(`/api/auth/${mode === "login" ? "login" : "register"}`, { method: "POST", body: JSON.stringify({ username, password, matriculationNumber }) }); onSuccess(data.user); } catch (e) { setError(e instanceof Error ? e.message : "Unable to continue."); } finally { setLoading(false); } }
   return <div className="auth-page"><div className="auth-visual"><div className="auth-visual-top"><Logo dark/><span>Student learning space</span></div><div className="auth-visual-copy"><div className="eyebrow">FOCUS ON THE NEXT STEP</div><h1>Make every study hour count.</h1><p>Summaries, past questions and progress — organised around the courses you care about.</p></div><div className="auth-quote"><span>“</span><p>NounStudyHub makes revision feel less overwhelming. I finally know what to study next.</p><small>— A focused NOUN student</small></div><div className="auth-visual-footer"><span>01 / 03</span><div><i/><i/><i/></div></div></div><div className="auth-form-side"><button className="back-button" onClick={onBackHome}><Icon name="arrow"/> Back to home</button><div className="auth-form-wrap"><div className="auth-mobile-logo"><Logo/></div>{isRecovery ? <><div className="auth-kicker">ACCOUNT RECOVERY</div><h2>Reset your password.</h2><p className="auth-sub">Use your username and matriculation number to get back in.</p></> : <><div className="auth-kicker">{mode === "login" ? "WELCOME BACK" : "GET STARTED"}</div><h2>{mode === "login" ? "Welcome back." : "Create your account."}</h2><p className="auth-sub">{mode === "login" ? "Your next focused session is waiting." : "Join thousands of students studying with purpose."}</p></>}
-    <form onSubmit={submit} className="auth-form"><label>Username<input autoComplete="username" value={username} onChange={(e) => { setUsername(e.target.value); setAvailable(null); }} placeholder="e.g. Khalifa" required/>{mode === "signup" && username.length >= 3 && <span className={`availability ${available ? "yes" : "no"}`}>{available ? "✓ Username available" : "× Username already taken"}</span>}</label>{mode === "signup" && <><label>Password<input type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="At least 8 characters" required/><span className="password-rule">Use at least 8 characters</span></label><label>Confirm password<input type="password" autoComplete="new-password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} placeholder="Re-enter your password" required/>{password && confirmPassword && <span className={`availability ${password === confirmPassword ? "yes" : "no"}`}>{password === confirmPassword ? "✓ Passwords match" : "× Passwords do not match"}</span>}</label><label>Matriculation number<input value={matriculationNumber} onChange={(e) => setMatriculationNumber(e.target.value)} placeholder="e.g. Nou123456789" required/></label></>}{mode === "login" && <label>Password<input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Your password" required/></label>}{isRecovery && <><label>Matriculation number<input value={matriculationNumber} onChange={(e) => setMatriculationNumber(e.target.value)} placeholder="e.g. Nou123456789" required/></label><label>New password<input type="password" autoComplete="new-password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="At least 8 characters" required/><span className="password-rule">Use at least 8 characters</span></label><label>Confirm new password<input type="password" autoComplete="new-password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} placeholder="Re-enter your new password" required/>{newPassword && confirmPassword && <span className={`availability ${newPassword === confirmPassword ? "yes" : "no"}`}>{newPassword === confirmPassword ? "✓ Passwords match" : "× Passwords do not match"}</span>}</label></>}{error && <div className="form-error"><Icon name="close"/> {error}</div>}<Button type="submit" className="full-button" disabled={loading}>{loading ? "Please wait…" : isRecovery ? "Reset password" : mode === "login" ? "Log in to NounStudyHub" : "Create my account"}<Icon name="arrow"/></Button></form>
+    <form onSubmit={submit} className="auth-form"><label>Username<input autoComplete="username" value={username} onChange={(e) => { setUsername(e.target.value); setAvailable(null); }} placeholder="e.g. Khalifa" required/>{mode === "signup" && username.length >= 3 && available !== null && <span className={`availability ${available ? "yes" : "no"}`}>{available ? "✓ Username available" : "× Username already taken"}</span>}</label>{mode === "signup" && <><label>Password<div className="password-input-wrap"><input type={showPassword ? "text" : "password"} autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="At least 8 characters" required/><button className="password-visibility-toggle" type="button" aria-label={showPassword ? "Hide password" : "Show password"} aria-pressed={showPassword} onClick={() => setShowPassword((visible) => !visible)}>{showPassword ? <EyeOff size={18} aria-hidden="true"/> : <Eye size={18} aria-hidden="true"/>}</button></div><span className="password-rule">Use at least 8 characters</span></label><label>Confirm password<div className="password-input-wrap"><input type={showConfirmPassword ? "text" : "password"} autoComplete="new-password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} placeholder="Re-enter your password" required/><button className="password-visibility-toggle" type="button" aria-label={showConfirmPassword ? "Hide confirmation password" : "Show confirmation password"} aria-pressed={showConfirmPassword} onClick={() => setShowConfirmPassword((visible) => !visible)}>{showConfirmPassword ? <EyeOff size={18} aria-hidden="true"/> : <Eye size={18} aria-hidden="true"/>}</button></div>{password && confirmPassword && <span className={`availability ${password === confirmPassword ? "yes" : "no"}`}>{password === confirmPassword ? "✓ Passwords match" : "× Passwords do not match"}</span>}</label><label>Matriculation number<input value={matriculationNumber} onChange={(e) => setMatriculationNumber(e.target.value)} placeholder="e.g. Nou123456789" required/></label></>}{mode === "login" && <label>Password<div className="password-input-wrap"><input type={showPassword ? "text" : "password"} autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Your password" required/><button className="password-visibility-toggle" type="button" aria-label={showPassword ? "Hide password" : "Show password"} aria-pressed={showPassword} onClick={() => setShowPassword((visible) => !visible)}>{showPassword ? <EyeOff size={18} aria-hidden="true"/> : <Eye size={18} aria-hidden="true"/>}</button></div></label>}{isRecovery && <><label>Matriculation number<input value={matriculationNumber} onChange={(e) => setMatriculationNumber(e.target.value)} placeholder="e.g. Nou123456789" required/></label><label>New password<div className="password-input-wrap"><input type={showNewPassword ? "text" : "password"} autoComplete="new-password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="At least 8 characters" required/><button className="password-visibility-toggle" type="button" aria-label={showNewPassword ? "Hide new password" : "Show new password"} aria-pressed={showNewPassword} onClick={() => setShowNewPassword((visible) => !visible)}>{showNewPassword ? <EyeOff size={18} aria-hidden="true"/> : <Eye size={18} aria-hidden="true"/>}</button></div><span className="password-rule">Use at least 8 characters</span></label><label>Confirm new password<div className="password-input-wrap"><input type={showConfirmPassword ? "text" : "password"} autoComplete="new-password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} placeholder="Re-enter your new password" required/><button className="password-visibility-toggle" type="button" aria-label={showConfirmPassword ? "Hide confirmation password" : "Show confirmation password"} aria-pressed={showConfirmPassword} onClick={() => setShowConfirmPassword((visible) => !visible)}>{showConfirmPassword ? <EyeOff size={18} aria-hidden="true"/> : <Eye size={18} aria-hidden="true"/>}</button></div>{newPassword && confirmPassword && <span className={`availability ${newPassword === confirmPassword ? "yes" : "no"}`}>{newPassword === confirmPassword ? "✓ Passwords match" : "× Passwords do not match"}</span>}</label></>}{error && <div className="form-error"><Icon name="close"/> {error}</div>}<Button type="submit" className="full-button" disabled={loading}>{loading ? "Please wait…" : isRecovery ? "Reset password" : mode === "login" ? "Log in to NounStudyHub" : "Create my account"}<Icon name="arrow"/></Button></form>
     <div className="auth-switch">
       {mode === "login" && !isRecovery && <button onClick={() => setRecovery(true)}>Forgot password?</button>}
+      {mode === "signup" && <p>Want email or Google sign-up? <Link href="/auth/signup">Use the new sign-up</Link></p>}
       <p>
         {isRecovery ? "Remembered your password?" : mode === "login" ? "New to NounStudyHub?" : "Already have an account?"}{" "}
         {isRecovery ? (
@@ -123,6 +199,9 @@ function LoginRecoveryScreen({ setMode, onSuccess, onBackHome }: AuthScreenProps
   const [recoveryStep, setRecoveryStep] = useState<"verify" | "password" | null>(null);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [matriculationNumber, setMatriculationNumber] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -183,14 +262,16 @@ function LoginRecoveryScreen({ setMode, onSuccess, onBackHome }: AuthScreenProps
         <h2>{recoveryStep === "verify" ? "Verify your details." : recoveryStep === "password" ? "Choose a new password." : "Welcome back."}</h2>
         <p className="auth-sub">{recoveryStep === "verify" ? "Enter your username and matric number to continue." : recoveryStep === "password" ? `Identity verified for ${username}. Set a new password to finish.` : "Your next focused session is waiting."}</p>
         <form onSubmit={submit} className="auth-form">
-          {!recoveryStep && <><label>Username<input autoComplete="username" value={username} onChange={(event) => setUsername(event.target.value)} placeholder="e.g. Khalifa" required/></label><label>Password<input type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Your password" required/></label></>}
+          {!recoveryStep && <><label>Username<input autoComplete="username" value={username} onChange={(event) => setUsername(event.target.value)} placeholder="e.g. Khalifa" required/></label><label>Password<div className="password-input-wrap"><input type={showPassword ? "text" : "password"} autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Your password" required/><button className="password-visibility-toggle" type="button" aria-label={showPassword ? "Hide password" : "Show password"} aria-pressed={showPassword} onClick={() => setShowPassword((visible) => !visible)}>{showPassword ? <EyeOff size={18} aria-hidden="true"/> : <Eye size={18} aria-hidden="true"/>}</button></div></label></>}
           {recoveryStep === "verify" && <><label>Username<input autoComplete="username" value={username} onChange={(event) => setUsername(event.target.value)} placeholder="e.g. Khalifa" required/></label><label>Matric Number (Matriculation number)<input value={matriculationNumber} onChange={(event) => setMatriculationNumber(event.target.value)} placeholder="e.g. Nou123456789" required/></label></>}
-          {recoveryStep === "password" && <><label>New Password<input type="password" autoComplete="new-password" minLength={8} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} placeholder="At least 8 characters" required/><span className="password-rule">Use at least 8 characters</span></label><label>Confirm Password<input type="password" autoComplete="new-password" minLength={8} value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} placeholder="Re-enter your new password" required/>{confirmPassword && <span className={`availability ${newPassword === confirmPassword ? "yes" : "no"}`}>{newPassword === confirmPassword ? "✓ Passwords match" : "× Passwords do not match"}</span>}</label></>}
+          {recoveryStep === "password" && <><label>New Password<div className="password-input-wrap"><input type={showNewPassword ? "text" : "password"} autoComplete="new-password" minLength={8} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} placeholder="At least 8 characters" required/><button className="password-visibility-toggle" type="button" aria-label={showNewPassword ? "Hide new password" : "Show new password"} aria-pressed={showNewPassword} onClick={() => setShowNewPassword((visible) => !visible)}>{showNewPassword ? <EyeOff size={18} aria-hidden="true"/> : <Eye size={18} aria-hidden="true"/>}</button></div><span className="password-rule">Use at least 8 characters</span></label><label>Confirm Password<div className="password-input-wrap"><input type={showConfirmPassword ? "text" : "password"} autoComplete="new-password" minLength={8} value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} placeholder="Re-enter your new password" required/><button className="password-visibility-toggle" type="button" aria-label={showConfirmPassword ? "Hide confirmation password" : "Show confirmation password"} aria-pressed={showConfirmPassword} onClick={() => setShowConfirmPassword((visible) => !visible)}>{showConfirmPassword ? <EyeOff size={18} aria-hidden="true"/> : <Eye size={18} aria-hidden="true"/>}</button></div>{confirmPassword && <span className={`availability ${newPassword === confirmPassword ? "yes" : "no"}`}>{newPassword === confirmPassword ? "✓ Passwords match" : "× Passwords do not match"}</span>}</label></>}
           {error && <div className="form-error"><Icon name="close"/> {error}</div>}
           <Button type="submit" className="full-button" disabled={loading}>{loading ? "Please wait…" : recoveryStep === "verify" ? "Verify details" : recoveryStep === "password" ? "Reset password" : "Log in to NounStudyHub"}<Icon name="arrow"/></Button>
         </form>
         <div className="auth-switch">
           {!recoveryStep && <button onClick={() => { setError(""); setRecoveryStep("verify"); }}>Forgot password?</button>}
+          {!recoveryStep && <p>Using an email account? <Link href="/auth/login">Sign in with email or Google</Link></p>}
+          {recoveryStep && <p>Email account? <Link href="/reset-password">Reset password by email</Link></p>}
           {recoveryStep === "password" && <button onClick={() => { setError(""); setRecoveryStep("verify"); }}>Change username or matric number</button>}
           <p>
             {recoveryStep ? "Remembered your password?" : "New to NounStudyHub?"}{" "}
@@ -209,13 +290,13 @@ function LoginRecoveryScreen({ setMode, onSuccess, onBackHome }: AuthScreenProps
 
 function AppShell({ user, view, setView, onLogout, children, notifications, onNotificationSelect }: { user: User; view: AppView; setView: (view: AppView) => void; onLogout: () => void; children: React.ReactNode; notifications: NotificationItem[]; onNotificationSelect: (notification: NotificationItem) => void }) {
   const [sidebar, setSidebar] = useState(false);
-  const nav = [{ id: "dashboard" as AppView, label: "Overview", icon: "grid" }, { id: "courses" as AppView, label: "All courses", icon: "book" }, { id: "saved" as AppView, label: "Saved courses", icon: "heart" }, { id: "ai-chat" as AppView, label: "Study assistant", icon: "spark" }, { id: "ai-performance" as AppView, label: "AI performance", icon: "chart" }, { id: "ai-practice" as AppView, label: "AI practice", icon: "check" }, { id: "history" as AppView, label: "Mock history", icon: "clock" }, { id: "leaderboard" as AppView, label: "Leaderboard", icon: "chart" }];
+  const nav = [{ id: "dashboard" as AppView, label: "Overview", icon: "grid" }, { id: "courses" as AppView, label: "All courses", icon: "book" }, { id: "saved" as AppView, label: "Saved courses", icon: "heart" }, { id: "ai-chat" as AppView, label: "Study assistant", icon: "spark" }, { id: "performance" as AppView, label: "Performance", icon: "chart" }, { id: "ai-practice" as AppView, label: "AI practice", icon: "check" }, { id: "history" as AppView, label: "Mock history", icon: "clock" }, { id: "leaderboard" as AppView, label: "Leaderboard", icon: "chart" }, { id: "study-materials" as AppView, label: "Study materials", icon: "materials" }];
   const personal = [{ id: "profile" as AppView, label: "My Profile", icon: "user" }, { id: "requests" as AppView, label: "Request a Course", icon: "request" }];
   return <div className="app-shell">
     <aside className={`student-sidebar ${sidebar ? "open" : ""}`}>
       <div className="sidebar-top"><Logo/><button className="sidebar-close" aria-label="Close menu" onClick={() => setSidebar(false)}><Icon name="close"/></button></div>
       <div className="side-label">STUDY SPACE</div>
-      <nav>{nav.map((item) => <button key={item.id} className={view === item.id ? "active" : ""} onClick={() => { setView(item.id); setSidebar(false); }}><Icon name={item.icon}/>{item.label}</button>)}</nav>
+      <nav>{nav.map((item) => <button key={item.id} className={view === item.id ? "active" : ""} onClick={() => { setView(item.id); setSidebar(false); }}>{item.id === "study-materials" ? <BookOpen size={16} aria-hidden="true"/> : <Icon name={item.icon} />}{item.label}</button>)}</nav>
       <div className="side-label">YOUR SPACE</div>
       <nav>{personal.map((item) => <button key={item.id} className={view === item.id ? "active" : ""} onClick={() => { setView(item.id); setSidebar(false); }}><Icon name={item.icon}/>{item.label}</button>)}<button onClick={() => { setView("contact"); setSidebar(false); }}><Icon name="phone"/>Contact Us</button></nav>
       <div className="sidebar-bottom"><div className="sidebar-tip"><Icon name="spark"/><strong>Study tip</strong><p>Small, consistent sessions beat last-minute cramming.</p></div><button className="side-logout" onClick={onLogout}><Icon name="logout"/>Log out</button></div>
@@ -257,14 +338,17 @@ function CourseLibrary({ courses, onCourse, onMock, favorites, onFavorite, loadi
       .sort((first, second) => first.title.localeCompare(second.title, undefined, { sensitivity: "base" }));
   }, [courses, query]);
   return <div>
-    <PageHeading eyebrow="YOUR STUDY LIBRARY" title="All courses" text="Find your next focus area and start learning at your pace." action={<Button onClick={() => document.getElementById("library-search")?.focus()}><Icon name="search"/> Search courses</Button>}/>
+    <PageHeading eyebrow="YOUR STUDY LIBRARY" title="All courses" text="Find your next focus area and start learning at your pace."/>
     <div className="library-search-wrap">
       <div className="library-toolbar"><SearchField id="library-search" value={query} onChange={setQuery} onFocus={() => setSearchFocused(true)} placeholder="Search Courses"/><span>{filtered.length} courses available</span></div>
       {searchFocused && query.trim() && <div className="autocomplete library-autocomplete" role="listbox" aria-label="Matching courses">{filtered.slice(0, 8).map((course) => <button type="button" role="option" aria-selected={false} key={course.id} onMouseDown={(event) => event.preventDefault()} onClick={() => { setSearchFocused(false); onCourse(course); }}><span className="mini-course-icon">{course.code[0]}</span><span><strong>{course.code}</strong><small>{course.title}</small></span><Icon name="arrow"/></button>)}{!filtered.length && <div className="autocomplete-empty">No results found</div>}</div>}
     </div>
     {error ? <div className="form-error" role="alert">{error}</div> : loading ? <div className="loading-state" role="status"><span className="loader"/> Loading courses…</div> : <>
       <div className="card-grid library-grid">{filtered.map((course) => <CourseCard key={course.id} course={course} onOpen={() => onCourse(course)} onMock={() => onMock(course)} favorite={favorites.some((favorite) => favorite.id === course.id)} onFavorite={() => onFavorite(course)}/>)}</div>
-      {filtered.length === 0 && <EmptyState title={query.trim() ? "No courses found" : "No courses available"} text={query.trim() ? "Try a different course code or title." : "Courses will appear here when they are available."}/>}
+      {filtered.length === 0 && (query.trim()
+        ? <CourseSearchEmptyState searchQuery={query} icon={<Icon name="search"/>}/>
+        : <EmptyState title="No courses available" text="Courses will appear here when they are available."/>
+      )}
     </>}
   </div>;
 }
@@ -288,8 +372,6 @@ function SavedCourses({ favorites, onCourse, onMock, onFavorite, onBrowse }: { f
     </article>)}</div> : <EmptyState title="No saved courses yet" text="Tap the heart on any course to keep it in your study space."/>}
   </div>;
 }
-
-function CourseDetail({ course, onBack, onMock, onSummary, onAiChat, favorite, onFavorite }: { course: Course; onBack: () => void; onMock: () => void; onSummary: () => void; onAiChat: () => void; favorite: boolean; onFavorite: () => void | Promise<void> }) { return <div className="course-detail"><button className="back-link" onClick={onBack}><Icon name="arrow"/> Back to courses</button><div className="course-hero"><div className="course-hero-icon">{course.code.slice(0, 1)}</div><div><div className="course-code">{course.code}</div><h1>{course.title}</h1><p>{course.description}</p><div className="course-detail-meta"><span><Icon name="book"/> {course.questionCount} questions available</span><span><Icon name="clock"/> {course.moduleCount ?? 0} learning modules</span><span><Icon name="chart"/> Past-question practice</span></div></div><FavoriteToggle className="detail-favorite" active={favorite} onToggle={onFavorite}>{favorite ? <><Icon name="heart"/> Saved</> : <><Icon name="heart"/> Save course</>}</FavoriteToggle></div><div className="course-detail-grid"><div className="detail-main"><div className="section-row"><div><h2>Course modules</h2><p>Build understanding one module at a time.</p></div><Button variant="secondary" onClick={onSummary}><Icon name="book"/> View summary</Button></div><div className="module-list">{["Introduction to microeconomics", "Demand, supply and market equilibrium", "Theory of consumer behaviour", "Production and cost analysis"].map((name, i) => <div className="module-row" key={name}><span className="module-number">0{i + 1}</span><div><strong>{name}</strong><small>{i === 0 ? "6 lessons · 24 min" : `${5 + i} lessons · ${18 + i * 4} min`}</small></div><span className="module-status">{i === 0 ? "In progress" : "Not started"}</span><Icon name="chevron"/></div>)}</div><div className="detail-action-band"><div><span className="eyebrow">READY TO TEST YOURSELF?</span><h3>Put your learning into practice.</h3></div><Button onClick={onMock}>Attempt a mock <Icon name="arrow"/></Button></div></div><aside className="detail-side"><div className="side-card"><div className="side-card-title"><strong>Question banks</strong><span>4 years</span></div>{["2026", "2025", "2024", "2023"].map((year, i) => <div className="year-row" key={year}><span>{year}</span><small>{[100, 130, 100, 100][i]} questions</small><Icon name="arrow"/></div>)}<Button variant="secondary" className="full-button">Browse questions <Icon name="arrow"/></Button></div><div className="side-card green-side"><Icon name="spark"/><strong>Study smarter</strong><p>Try a 20-question mock to warm up, or ask the AI tutor about this course.</p><button onClick={onMock}>Set up a mock <Icon name="arrow"/></button><button onClick={onAiChat}>Ask AI about this course <Icon name="arrow"/></button></div></aside></div></div>; }
 
 function Setup({ course, onBack, onStart }: { course: Course; onBack: () => void; onStart: (count: number, minutes: number, questionType: "MCQ" | "FBQ" | "MIXED") => void }) {
   const available = Math.max(1, course.questionCount);
@@ -318,21 +400,51 @@ function Setup({ course, onBack, onStart }: { course: Course; onBack: () => void
   return <div className="setup-page"><button className="back-link" onClick={onBack}><Icon name="arrow"/> Back to {course.code}</button><div className="setup-wrap"><div className="eyebrow">MOCK SETUP</div><h1>Ready when you are.</h1><p>Set your pace for <strong>{course.code} · {course.title}</strong>.</p>{available < 10 && <div className="setup-warning"><Icon name="check"/> Only {available} question{available === 1 ? "" : "s"} available for this course — your mock will use {available}.</div>}<div className="setup-grid"><div className="setup-card"><span className="setup-number">01</span><h2>How many questions?</h2><p>Choose a question count that matches your study time.</p><div className="time-options question-options">{choices.map((count) => <button type="button" disabled={count > available} className={countText === String(count) ? "selected" : ""} onClick={() => setCountText(String(count))} key={count}><span>{count}</span><small>{count === 10 ? "Quick drill" : count === 70 ? "Recommended" : count === 100 ? "Full bank" : "Question set"} · questions</small></button>)}</div><label className="custom-input">Custom<input type="number" min="1" max={available} value={countText} onChange={(event) => setCountText(event.target.value)} onBlur={normalizeCount}/>{!countValid && <span className="availability no">Enter 1–{available}</span>}</label></div><div className="setup-card"><span className="setup-number">02</span><h2>Set your timer</h2><p>Take the time you need. You can submit early anytime.</p><div className="time-options">{[[10,10],[20,20],[50,45],[70,60],[100,90]].map(([questions, minutes]) => <button type="button" className={minText === String(minutes) && countText === String(Math.min(questions, available)) ? "selected" : ""} onClick={() => { setCountText(String(Math.min(questions, available))); setMinText(String(minutes)); }} key={minutes}><span>{minutes}</span><small>minutes · {Math.min(questions, available)} questions</small></button>)}</div><label className="custom-input">Custom time (minutes)<input type="number" min="1" value={minText} onChange={(event) => setMinText(event.target.value)} onBlur={normalizeMin}/>{!minValid && <span className="availability no">Enter 1 or more</span>}</label></div><div className="setup-card"><span className="setup-number">03</span><h2>Question type</h2><p>Choose how you want to practice.</p><div className="time-options question-type-options">{([["MCQ", "Multiple Choice (MCQ)"], ["FBQ", "Fill in the Blank (FBQ)"], ["MIXED", "Mixed"]] as const).map(([value, label]) => <button type="button" aria-pressed={questionType === value} className={questionType === value ? "selected" : ""} onClick={() => setQuestionType(value)} key={value}><span>{label}</span></button>)}</div></div></div><div className="setup-footer"><div><Icon name="check"/><span><strong>Questions are randomly selected</strong><small>Correct answers stay hidden until you submit.</small></span></div><Button onClick={() => onStart(parsedCount, parsedMin, questionType)} disabled={!countValid || !minValid}>Start mock <Icon name="arrow"/></Button></div></div></div>;
 }
 
-function MockScreen({ course, questions, durationMinutes, userId, initialFlaggedQuestionIds, onSubmit }: { course: Course; questions: MockQuestion[]; durationMinutes: number; userId: string; initialFlaggedQuestionIds: string[]; onSubmit: (answers: Record<string, string>, timeUsed: number) => void }) {
+function MockScreen({ course, questions, durationMinutes, userId, attemptId, initialFlaggedQuestionIds, onSubmit }: { course: Course; questions: MockQuestion[]; durationMinutes: number; userId: string; attemptId: string; initialFlaggedQuestionIds: string[]; onSubmit: (answers: Record<string, string>, timeUsed: number) => Promise<void> }) {
   const durationSeconds = Math.max(1, Math.floor(durationMinutes * 60));
   const [current, setCurrent] = useState(0);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [seconds, setSeconds] = useState(durationSeconds);
   const [confirm, setConfirm] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState("");
   const [flaggedQuestionIds, setFlaggedQuestionIds] = useState<string[]>(initialFlaggedQuestionIds);
   const [flaggingQuestionIds, setFlaggingQuestionIds] = useState<string[]>([]);
   const [flagError, setFlagError] = useState("");
   const answersRef = useRef(answers);
   const secondsRef = useRef(durationSeconds);
-  const submittedRef = useRef(false);
+  const submissionLockRef = useRef(false);
   const onSubmitRef = useRef(onSubmit);
 
   const question = questions[current];
+  const submitAnswers = useCallback(async (timeUsed = Math.max(1, durationSeconds - secondsRef.current)) => {
+    if (submissionLockRef.current) return;
+    submissionLockRef.current = true;
+    setIsSubmitting(true);
+    setSubmitError("");
+    try {
+      await onSubmitRef.current(answersRef.current, timeUsed);
+      try {
+        window.localStorage.removeItem(`nounstudyhub_cached_exam_${attemptId}`);
+      } catch (storageError) {
+        console.error("Could not clear the submitted mock answer cache.", storageError);
+      }
+    } catch (error) {
+      const cachedState = JSON.stringify({ answers: answersRef.current, timeUsed });
+      try {
+        window.localStorage.setItem(`nounstudyhub_cached_exam_${attemptId}`, cachedState);
+      } catch (storageError) {
+        console.error("Could not cache the mock answers after submission failed.", storageError);
+      }
+      console.error("Mock submission failed.", error);
+      setSubmitError("Submission failed due to a network hiccup. Retrying...");
+      setConfirm(true);
+      submissionLockRef.current = false;
+    } finally {
+      setIsSubmitting(false);
+    }
+  }, [attemptId, durationSeconds]);
+
   useEffect(() => {
     onSubmitRef.current = onSubmit;
   }, [onSubmit]);
@@ -345,15 +457,12 @@ function MockScreen({ course, questions, durationMinutes, userId, initialFlagged
 
       if (next <= 0) {
         window.clearInterval(timer);
-        if (!submittedRef.current) {
-          submittedRef.current = true;
-          onSubmitRef.current(answersRef.current, durationSeconds);
-        }
+        void submitAnswers(durationSeconds);
       }
     }, 1000);
 
     return () => window.clearInterval(timer);
-  }, [durationSeconds]);
+  }, [durationSeconds, submitAnswers]);
 
   const mins = Math.floor(seconds / 60).toString().padStart(2, "0");
   const secs = (seconds % 60).toString().padStart(2, "0");
@@ -388,9 +497,7 @@ function MockScreen({ course, questions, durationMinutes, userId, initialFlagged
   }
 
   function submitConfirmed() {
-    if (submittedRef.current) return;
-    submittedRef.current = true;
-    onSubmitRef.current(answersRef.current, Math.max(1, durationSeconds - secondsRef.current));
+    void submitAnswers();
   }
 
   return (
@@ -421,7 +528,7 @@ function MockScreen({ course, questions, durationMinutes, userId, initialFlagged
                   key={item.id}
                   aria-label={`Go to question ${index + 1}${answers[item.id]?.trim() ? ", answered" : ""}`}
                   aria-current={current === index ? "step" : undefined}
-                  className={`${current === index ? "current" : ""} ${answers[item.id]?.trim() ? "answered" : ""}`}
+                  className={`${current === index ? "current" : ""} ${answers[item.id]?.trim() ? "answered" : ""} ${flaggedQuestionIds.includes(item.id) ? "flagged" : ""}`.trim()}
                   onClick={() => setCurrent(index)}
                 >
                   {index + 1}
@@ -447,6 +554,15 @@ function MockScreen({ course, questions, durationMinutes, userId, initialFlagged
               <span className="question-type-label">
                 {question.questionType === "FBQ" ? "FILL IN THE BLANK" : question.questionType === "TF" ? "TRUE / FALSE" : "MULTIPLE CHOICE"}
               </span>
+              {question.year && String(question.year) !== "Generated by AI" ? (
+                <span className="text-xs font-medium px-2 py-0.5 rounded bg-slate-100 text-slate-600">
+                  {question.year}
+                </span>
+              ) : (
+                <span className="text-xs font-medium px-2 py-0.5 rounded bg-slate-100 text-slate-600">
+                  Past Question
+                </span>
+              )}
               <button
                 type="button"
                 className={`mock-question-flag ${flaggedQuestionIds.includes(question.id) ? "flagged" : ""}`}
@@ -518,7 +634,7 @@ function MockScreen({ course, questions, durationMinutes, userId, initialFlagged
                   key={item.id}
                   aria-label={`Go to question ${index + 1}${answers[item.id]?.trim() ? ", answered" : ""}`}
                   aria-current={current === index ? "step" : undefined}
-                  className={`${current === index ? "current" : ""} ${answers[item.id]?.trim() ? "answered" : ""}`}
+                  className={`${current === index ? "current" : ""} ${answers[item.id]?.trim() ? "answered" : ""} ${flaggedQuestionIds.includes(item.id) ? "flagged" : ""}`.trim()}
                   onClick={() => setCurrent(index)}
                 >
                   {index + 1}
@@ -541,9 +657,14 @@ function MockScreen({ course, questions, durationMinutes, userId, initialFlagged
             <span className="confirm-icon"><Icon name="check" /></span>
             <h2 id="mock-submit-title">Are you sure you want to submit?</h2>
             <p>You have answered <strong>{answered} of {questions.length}</strong> questions.</p>
+            {submitError && <p className="mock-submit-error" role="alert">{submitError}</p>}
             <div>
-              <Button variant="light" onClick={() => setConfirm(false)}>Keep reviewing</Button>
-              <Button onClick={submitConfirmed}>Submit mock <Icon name="arrow" /></Button>
+              <Button variant="light" disabled={isSubmitting} onClick={() => setConfirm(false)}>
+                {isSubmitting ? <><span className="submit-spinner" /> Submitting...</> : "Keep reviewing"}
+              </Button>
+              {submitError
+                ? <Button disabled={isSubmitting} onClick={submitConfirmed}>{isSubmitting ? <><span className="submit-spinner" /> Submitting...</> : "Retry Submission"}</Button>
+                : <Button disabled={isSubmitting} onClick={submitConfirmed}>{isSubmitting ? <><span className="submit-spinner" /> Submitting...</> : <>Submit mock <Icon name="arrow" /></>}</Button>}
             </div>
           </div>
         </div>
@@ -564,7 +685,34 @@ function Requests({ onBack }: { onBack: () => void }) { const [value, setValue] 
 
 function ordinal(n: number) { const s = ["th", "st", "nd", "rd"]; const v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); }
 
-function Leaderboard() { const [period, setPeriod] = useState("all"); const [menuOpen, setMenuOpen] = useState(false); const [data, setData] = useState<LeaderboardData | null>(null); useEffect(() => { requestJson<LeaderboardData>(`/api/leaderboard?period=${period}`).then(setData).catch(() => setData(null)); }, [period]); const options: [string, string][] = [["all", "All time"], ["month", "This month"], ["week", "This week"]]; const currentLabel = options.find(([v]) => v === period)?.[1] ?? "All time"; const rows = (data?.rows ?? []).slice(0, 20); const me = data?.me; const myName = (me?.username ?? "").toLowerCase(); const inTop = rows.some((r) => r.username.toLowerCase() === myName); const showMe = !!me && me.rank !== null && !inTop; return <div><PageHeading eyebrow="LEARN TOGETHER" title="Your leaderboard" text="Compared with students who share your strongest course overlap." action={<div className="period-select"><button className="leaderboard-season" onClick={() => setMenuOpen(!menuOpen)} aria-haspopup="listbox" aria-expanded={menuOpen}><span className="green-dot"/> {currentLabel} <Icon name="chevron"/></button>{menuOpen && <div className="period-menu" role="listbox">{options.map(([v, l]) => <button key={v} className={period === v ? "active" : ""} onClick={() => { setPeriod(v); setMenuOpen(false); }}>{l}{period === v && <Icon name="check"/>}</button>)}</div>}</div>}/>{data?.forming && <div className="leaderboard-notice"><span><Icon name="spark"/></span><div><strong>Your leaderboard is still forming</strong><p>Keep attempting mocks to establish a stronger comparison group.</p></div></div>}<div className="leaderboard-layout"><div className="leaderboard-card"><div className="leaderboard-card-head"><div><h2>Top 20 students</h2><p>Based on your shared courses</p></div>{data && <span className="match-badge">{data.bestShared >= 5 ? `${data.bestShared} shared courses` : "Building group"}</span>}</div>{rows.length ? rows.map((row) => <div className={`leader-row ${row.username.toLowerCase() === myName ? "you" : ""}`} key={row.username}><span className="rank">{ordinal(row.rank)}</span><span className="leader-avatar">{row.username[0]}</span><span className="leader-name"><strong>{row.username}{row.username.toLowerCase() === myName && <small>You</small>}</strong><small>{row.shared === 8 ? "Strongest match" : row.shared === 7 ? "Very strong match" : row.shared === 6 ? "Strong match" : `${row.shared} shared courses`}</small></span><span className="leader-medal">{row.rank <= 3 ? "✦" : ""}</span></div>) : (data ? <div className="admin-empty">No ranked students for this period yet.</div> : <div className="admin-empty">Loading leaderboard…</div>)}{showMe && <div className="leader-row you pinned"><span className="rank">{ordinal(me.rank as number)}</span><span className="leader-avatar">{me.username[0]}</span><span className="leader-name"><strong>{me.username}<small>You</small></strong><small>{me.attempts} mocks · {me.courses} courses</small></span><span className="leader-medal"/></div>}</div><div className="leader-side"><div className="side-card"><div className="side-card-title"><strong>How it works</strong><Icon name="spark"/></div><div className="overlap-row"><b>8</b><span>Strongest match</span></div><div className="overlap-row"><b>7</b><span>Very strong match</span></div><div className="overlap-row"><b>6</b><span>Strong match</span></div><div className="overlap-row"><b>5</b><span>Minimum acceptable match</span></div><p className="small-note">Scores are used to calculate ranking, but never shown publicly. Students sharing fewer than 5 courses are not compared.</p></div></div></div></div>; }
+function Leaderboard() {
+  const [period, setPeriod] = useState<"this_month" | "last_month">("this_month");
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [data, setData] = useState<LeaderboardData | null>(null);
+  useEffect(() => {
+    let active = true;
+    requestJson<LeaderboardData>(`/api/leaderboard?period=${period}`)
+      .then((result) => { if (active) setData(result); })
+      .catch(() => { if (active) setData(null); });
+    return () => { active = false; };
+  }, [period]);
+  const options: [typeof period, string][] = [["this_month", "This month"], ["last_month", "Last month"]];
+  const currentLabel = options.find(([value]) => value === period)?.[1] ?? "This month";
+  const rows = (data?.rows ?? []).slice(0, 20);
+  const me = data?.me;
+  const myName = (me?.username ?? "").toLowerCase();
+  const inTop = rows.some((row) => row.username.toLowerCase() === myName);
+  const showMe = !!me && me.rank !== null && !inTop;
+  return <div>
+    <PageHeading eyebrow="LEARN TOGETHER" title="Your leaderboard" text="Compared with students who share your strongest course overlap." action={<div className="period-select"><button className="leaderboard-season" onClick={() => setMenuOpen(!menuOpen)} aria-haspopup="listbox" aria-expanded={menuOpen}><span className="green-dot"/> {currentLabel} <Icon name="chevron"/></button>{menuOpen && <div className="period-menu" role="listbox">{options.map(([value, label]) => <button key={value} className={period === value ? "active" : ""} onClick={() => { setPeriod(value); setMenuOpen(false); }}>{label}{period === value && <Icon name="check"/>}</button>)}</div>}</div>}/>
+    {data?.forming && <div className="leaderboard-notice"><span><Icon name="spark"/></span><div><strong>Your leaderboard is still forming</strong><p>Keep attempting mocks to establish a stronger comparison group.</p></div></div>}
+    <div className="leaderboard-layout"><div className="leaderboard-card"><div className="leaderboard-card-head"><div><h2>Top 20 students</h2><p>Based on your shared courses</p></div>{data && <span className="match-badge">{data.bestShared >= 5 ? `${data.bestShared} shared courses` : "Building group"}</span>}</div>
+      {rows.length ? rows.map((row) => <div className={`leader-row ${row.username.toLowerCase() === myName ? "you" : ""}`} key={row.username}><span className="rank">{ordinal(row.rank)}</span><span className="leader-avatar">{row.username[0]}</span><span className="leader-name"><strong>{row.username}{row.username.toLowerCase() === myName && <small>You</small>}</strong><small>{row.shared === 8 ? "Strongest match" : row.shared === 7 ? "Very strong match" : row.shared === 6 ? "Strong match" : `${row.shared} shared courses`}</small></span><span className="leader-medal">{row.rank <= 3 ? "✦" : ""}</span></div>)
+        : data ? <div className="admin-empty">No ranked students for this period yet.</div> : <div className="admin-empty">Loading leaderboard…</div>}
+      {showMe && me && me.rank !== null && <div className="leader-row you pinned"><span className="rank">{ordinal(me.rank)}</span><span className="leader-avatar">{me.username[0]}</span><span className="leader-name"><strong>{me.username}<small>You</small></strong><small>{me.attempts} mocks · {me.courses} courses</small></span><span className="leader-medal"/></div>}
+    </div><div className="leader-side"><div className="side-card"><div className="side-card-title"><strong>How it works</strong><Icon name="spark"/></div><div className="overlap-row"><b>8</b><span>Strongest match</span></div><div className="overlap-row"><b>7</b><span>Very strong match</span></div><div className="overlap-row"><b>6</b><span>Strong match</span></div><div className="overlap-row"><b>5</b><span>Minimum acceptable match</span></div><p className="small-note">Scores are used to calculate ranking, but never shown publicly. Students sharing fewer than 5 courses are not compared.</p></div></div></div>
+  </div>;
+}
 
 function Profile({ user, onSave }: { user: User; onSave: (phone: string) => Promise<void> }) {
   const [phone, setPhone] = useState(user.phoneNumber ?? "");
@@ -581,27 +729,102 @@ function Profile({ user, onSave }: { user: User; onSave: (phone: string) => Prom
   return <div><PageHeading eyebrow="YOUR ACCOUNT" title="My profile" text="Keep your details up to date."/><div className="profile-layout"><div className="profile-card"><div className="profile-card-top"><span className="large-avatar">{user.username[0].toUpperCase()}</span><div><h2>{user.username}</h2><p>Student account</p></div><span className="active-status"><i/> Active</span></div><div className="profile-fields"><div><label>Username</label><strong>{user.username}</strong></div><div><label>Matriculation number</label><strong>{user.matriculationNumber}</strong></div><div><label>Date joined</label><strong>{new Date(user.createdAt).toLocaleDateString("en-GB", { day: "2-digit", month: "long", year: "numeric" })}</strong></div><div className="editable-field"><label htmlFor="phone">Phone number <small>Optional</small></label><input id="phone" value={phone} onChange={(event) => { setPhone(event.target.value); setSaved(false); }} placeholder="Add a phone number"/></div></div><div className="profile-save">{saved && <span className="form-success inline"><Icon name="check"/> Profile updated</span>}{error && <span className="form-error" role="alert">{error}</span>}<Button disabled={saving} onClick={save}>{saving ? "Saving…" : "Save changes"} <Icon name="check"/></Button></div></div><div className="profile-side"><div className="side-card green-side"><span className="float-icon green"><Icon name="lock"/></span><strong>Your data stays yours</strong><p>Your account details are used only to personalise your study experience.</p></div><div className="side-card"><div className="side-card-title"><strong>Account status</strong><span className="active-status"><i/> Active</span></div><p className="small-note">You have access to all student features on NounStudyHub.</p></div></div></div></div>;
 }
 
-function Summary({ course, onBack, onMock }: { course: Course; onBack: () => void; onMock: () => void }) { const [module, setModule] = useState(0); const modules = ["Introduction to microeconomics", "Demand, supply and market equilibrium", "Theory of consumer behaviour", "Production and cost analysis"]; return <div><button className="back-link" onClick={onBack}><Icon name="arrow"/> Back to {course.code}</button><div className="summary-header"><div className="eyebrow">COURSE SUMMARY · {course.code}</div><h1>{modules[module]}</h1><p>Module {module + 1} of {modules.length} · A focused guide to the essential ideas.</p></div><div className="summary-layout"><aside className="summary-nav"><strong>Modules</strong>{modules.map((item, i) => <button key={item} className={module === i ? "active" : ""} onClick={() => setModule(i)}><span>0{i + 1}</span>{item}<Icon name="chevron"/></button>)}</aside><article className="summary-content"><div className="summary-content-top"><span className="reading-time"><Icon name="clock"/> 8 min read</span><Button onClick={onMock}>Test yourself <Icon name="arrow"/></Button></div><div className="summary-prose"><p className="lead">Economics begins with a simple idea: our wants are unlimited, but the resources available to satisfy them are scarce. Microeconomics helps us understand the choices individuals, firms and governments make in response.</p><h2>The central problem</h2><p>Every society faces the problem of scarcity. Because resources are limited, choosing one alternative means giving up another. The value of the next best alternative forgone is called <strong>opportunity cost</strong>.</p><div className="callout"><span><Icon name="spark"/></span><div><strong>Remember this</strong><p>Scarcity is not the same as shortage. Scarcity is universal; a shortage is a temporary situation where demand exceeds supply.</p></div></div><h2>Three questions every economy answers</h2><div className="summary-points"><div><span>01</span><div><strong>What to produce?</strong><p>Which goods and services should be created with available resources?</p></div></div><div><span>02</span><div><strong>How to produce?</strong><p>Which methods and combinations of resources should be used?</p></div></div><div><span>03</span><div><strong>For whom to produce?</strong><p>How should the output be distributed among members of society?</p></div></div></div></div></article></div></div>; }
-
 function Contact() { return <div><PageHeading eyebrow="WE’RE HERE TO HELP" title="Contact us" text="Share a question, report a problem, or just say hello."/><div className="contact-card"><div className="contact-art"><span><Icon name="phone"/></span><div className="contact-orbit orbit-one"/><div className="contact-orbit orbit-two"/></div><div><div className="eyebrow">REACH OUT ANYTIME</div><h2>Let’s make your study space better.</h2><p>Found something that doesn’t work as expected, or have an idea to share? Our team is here to help you keep moving.</p><div className="contact-actions"><a className="email-button" href="mailto:nounstudyhub@gmail.com"><span>✉</span> Email us · nounstudyhub@gmail.com <Icon name="arrow"/></a><a className="whatsapp-button" href="https://wa.me/2347084868791" target="_blank" rel="noreferrer"><span>◉</span> WhatsApp us · +234-7084868791 <Icon name="arrow"/></a><a className="email-button" href="tel:+2347084868791"><span>☏</span> Call us · +234-7084868791 <Icon name="arrow"/></a></div><small className="contact-note">Email: nounstudyhub@gmail.com · WhatsApp &amp; calls: +234-7084868791. We typically reply within one business day.</small></div></div></div>; }
 function EmptyState({ title, text }: { title: string; text: string }) { return <div className="empty-state"><span><Icon name="search"/></span><h3>{title}</h3><p>{text}</p></div>; }
 
 function GuestCourses({ courses, onLogin, onSignup, onOpenCourse, coursesLoading, coursesError }: { courses: Course[]; onLogin: () => void; onSignup: () => void; onOpenCourse: (course: Course) => void; coursesLoading: boolean; coursesError: string }) {
   return <div className="landing-page guest-courses">
-    <nav className="public-nav container"><Logo/><div className="public-links"><Link href="/#features">Why NounStudyHub</Link><Link href="/#how">How it works</Link><Link href="/#contact">Contact</Link></div><div className="nav-actions"><Button variant="ghost" onClick={onLogin}>Log in</Button><Button onClick={onSignup}>Create account <Icon name="arrow"/></Button></div></nav>
+    <nav className={`public-nav container ${landingHeroStyles.courseNav}`}><Logo/><div className="public-links"><Link href="/why-nounstudyhub">Why NounStudyHub</Link><Link href="/copyright">Copyright</Link><Link href="/contact">Contact us</Link></div><div className="nav-actions"><Button variant="ghost" onClick={onLogin}>Log in</Button><Button onClick={onSignup}>Create account <Icon name="arrow"/></Button></div></nav>
     <main className="container"><div className="guest-courses-banner"><div className="eyebrow">EXPLORE COURSES</div><h2>Browse every course on NounStudyHub.</h2><p>Preview the full library before you sign in. Sign up to start practising.</p></div><CourseLibrary courses={courses} onCourse={onOpenCourse} onMock={onSignup} favorites={[]} onFavorite={onSignup} loading={coursesLoading} error={coursesError}/></main>
   </div>;
 }
 
-export default function HomePage({ initialAuthMode }: { initialAuthMode?: "login" | "signup" } = {}) {
+export default function HomePage({ initialAuthMode, redirectAfterAuth }: { initialAuthMode?: "login" | "signup"; redirectAfterAuth?: string } = {}) {
   const [assistantCourseId, setAssistantCourseId] = useState("");
+  const [performancePracticeTarget, setPerformancePracticeTarget] = useState<{ courseId: string; topic: string } | null>(null);
+  const [performanceUnitTarget, setPerformanceUnitTarget] = useState<{ courseId: string; moduleId: string; unitId: string } | null>(null);
   const [mockBankYear, setMockBankYear] = useState<number | null>(null);
   const [mockDurationMinutes, setMockDurationMinutes] = useState(20);
   const [mockFlaggedQuestionIds, setMockFlaggedQuestionIds] = useState<string[]>([]);
   const [appError, setAppError] = useState("");
-  const [view, setView] = useState<AppView>(initialAuthMode ?? "landing"); const [authMode, setAuthMode] = useState<"login" | "signup">(initialAuthMode ?? "login"); const [user, setUser] = useState<User | null>(null); const [courses, setCourses] = useState<Course[]>([]); const [coursesLoading, setCoursesLoading] = useState(true); const [coursesError, setCoursesError] = useState(""); const [favorites, setFavorites] = useState<Course[]>([]); const [selectedCourse, setSelectedCourse] = useState<Course>(sampleCourses[0]); const [mockQuestions, setMockQuestions] = useState<MockQuestion[]>([]); const [mockAttemptId, setMockAttemptId] = useState("demo"); const [mockAttemptType, setMockAttemptType] = useState<"PAST_QUESTION" | "AI_PRACTICE">("PAST_QUESTION"); const [mockResult, setMockResult] = useState<{ totalQuestions: number; correctAnswers: number; unanswered: number; percentage: number; timeUsed: number } | null>(null); const [notifications, setNotifications] = useState<NotificationItem[]>([]); const [loading, setLoading] = useState(false);
+  const [view, setView] = useState<AppView>(initialAuthMode ?? "landing"); const [authMode, setAuthMode] = useState<"login" | "signup">(initialAuthMode ?? "login"); const [user, setUser] = useState<User | null>(null); const [courses, setCourses] = useState<Course[]>([]); const [coursesLoading, setCoursesLoading] = useState(true); const [coursesError, setCoursesError] = useState(""); const [favorites, setFavorites] = useState<Course[]>([]); const [selectedCourse, setSelectedCourse] = useState<Course>(sampleCourses[0]); const [mockQuestions, setMockQuestions] = useState<MockQuestion[]>([]); const [mockAttemptId, setMockAttemptId] = useState("demo"); const [mockAttemptType, setMockAttemptType] = useState<"PAST_QUESTION" | "AI_PRACTICE">("PAST_QUESTION"); const [mockResult, setMockResult] = useState<{ totalQuestions: number; correctAnswers: number; unanswered: number; percentage: number; timeUsed: number } | null>(null); const [notifications, setNotifications] = useState<NotificationItem[]>([]); const [rankPopup, setRankPopup] = useState<{ milestone: RankMilestoneType; currentRank: number } | null>(null); const [loading, setLoading] = useState(false);
+  const clearPerformanceUnitTarget = useCallback(() => setPerformanceUnitTarget(null), []);
+  const checkLeaderboardProgress = useCallback(async () => {
+    return requestJson<LeaderboardProgress>("/api/leaderboard/progress", { cache: "no-store" });
+  }, []);
   useEffect(() => {
-    requestJson<{ user: User | null }>("/api/auth/me").then((data) => { if (data.user) { setUser(data.user); setView("dashboard"); } }).catch(() => undefined);
+    let active = true;
+    let handledSupabaseUserId: string | null = null;
+
+    const restoreLegacySession = async () => {
+      try {
+        const { user: legacyUser } = await requestJson<{ user: User | null }>("/api/auth/legacy-session", { cache: "no-store" });
+        if (active && legacyUser) {
+          setUser(legacyUser);
+          setView("dashboard");
+        }
+      } catch (error) {
+        console.warn(`[auth-restore] Legacy session could not be restored (${error instanceof Error ? error.name : "unknown error"}).`);
+      }
+    };
+
+    const restoreSupabaseSession = async (authUser: { id: string } | null) => {
+      if (!active) return;
+      if (!authUser) {
+        handledSupabaseUserId = null;
+        setUser(null);
+        await restoreLegacySession();
+        return;
+      }
+      if (handledSupabaseUserId === authUser.id) return;
+      handledSupabaseUserId = authUser.id;
+
+      try {
+        const response = await fetch("/api/auth/sync", { method: "POST", cache: "no-store" });
+        const data = await response.json() as { user?: User; profileComplete?: boolean; redirectTo?: string; error?: string };
+        if (!response.ok) throw new Error(data.error || "Could not restore the signed-in account.");
+        if (!active) return;
+        if (data.redirectTo) {
+          window.location.assign(data.redirectTo);
+          return;
+        }
+        if (!data.profileComplete) {
+          window.location.assign("/onboarding");
+          return;
+        }
+        if (data.user) {
+          setUser(data.user);
+          setView("dashboard");
+        }
+      } catch (error) {
+        console.warn(`[auth-restore] Supabase session could not be linked to the study profile (${error instanceof Error ? error.name : "unknown error"}).`);
+        if (active) setUser(null);
+      }
+    };
+
+    try {
+      const supabase = createSupabaseClient();
+      const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+        void Promise.resolve().then(() => restoreSupabaseSession(session?.user ?? null));
+      });
+      void supabase.auth.getUser()
+        .then(({ data, error }) => {
+          if (error) throw error;
+          return restoreSupabaseSession(data.user);
+        })
+        .catch((error: unknown) => {
+          console.warn(`[auth-restore] Supabase Auth lookup failed (${error instanceof Error ? error.name : "unknown error"}).`);
+          return restoreSupabaseSession(null);
+        });
+      return () => {
+        active = false;
+        subscription.unsubscribe();
+      };
+    } catch (error) {
+      console.warn(`[auth-restore] Supabase client is unavailable (${error instanceof Error ? error.message : "unknown error"}).`);
+      void restoreSupabaseSession(null);
+      return () => { active = false; };
+    }
   }, []);
   useEffect(() => {
     requestJson<{ courses: Course[] }>("/api/courses")
@@ -623,6 +846,20 @@ export default function HomePage({ initialAuthMode }: { initialAuthMode?: "login
     const interval = window.setInterval(refreshNotifications, 10000);
     return () => window.clearInterval(interval);
   }, [user]);
+  useEffect(() => {
+    if (view !== "dashboard" || user?.role !== "student") return;
+    let active = true;
+    checkLeaderboardProgress()
+      .then((progress) => {
+        if (progress.milestone && progress.currentRank !== null) {
+          setRankPopup({ milestone: progress.milestone, currentRank: progress.currentRank });
+        }
+      })
+      .catch((error: unknown) => {
+        if (active) setAppError(error instanceof Error ? error.message : "Could not check your leaderboard progress.");
+      });
+    return () => { active = false; };
+  }, [checkLeaderboardProgress, user?.id, user?.role, view]);
   async function selectStudentNotification(notification: NotificationItem) {
     if (notification.readAt) return;
     try {
@@ -630,7 +867,7 @@ export default function HomePage({ initialAuthMode }: { initialAuthMode?: "login
       setNotifications((current) => current.map((item) => item.id === notification.id ? data.notification : item));
     } catch { /* Keep the item unread and let the next poll retry. */ }
   }
-  function goAuth(mode: "login" | "signup") { setAuthMode(mode); setView(mode); }
+  function goAuth(mode: "login" | "signup") { window.location.assign(mode === "login" ? "/login" : "/signup"); }
   function openCourse(course: Course) { setSelectedCourse(course); setView("course"); if (!course.id.startsWith("sample-")) requestJson(`/api/courses/${course.id}/view`, { method: "POST" }).catch(() => undefined); }
   function startSetup(course: Course, year: number | null = null, availableQuestions = course.questionCount) { setSelectedCourse({ ...course, questionCount: availableQuestions }); setMockBankYear(year); setAppError(""); setView("setup"); }
   async function startMock(count: number, minutes: number, questionType: "MCQ" | "FBQ" | "MIXED") {
@@ -693,7 +930,36 @@ export default function HomePage({ initialAuthMode }: { initialAuthMode?: "login
       setLoading(false);
     }
   }
-  const submitMock = async (answers: Record<string, string>, timeUsed: number) => { setAppError(""); try { const data = await requestJson<{ result: { totalQuestions: number; correctAnswers: number; unanswered: number; percentage: number; timeUsed: number } }>("/api/mock/submit", { method: "POST", body: JSON.stringify({ attemptId: mockAttemptId, answers, timeUsed }) }); setMockResult(data.result); setView("result"); } catch (error) { setAppError(error instanceof Error ? error.message : "Could not submit mock results."); } };
+  const submitMock = async (answers: Record<string, string>, timeUsed: number) => {
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 45_000);
+    try {
+      const data = await requestJson<{ result: { totalQuestions: number; correctAnswers: number; unanswered: number; percentage: number; timeUsed: number } }>("/api/mock/submit", {
+        method: "POST",
+        signal: controller.signal,
+        body: JSON.stringify({
+          attemptId: mockAttemptId,
+          answers: Object.entries(answers)
+            .filter(([, selectedOption]) => selectedOption.trim())
+            .map(([questionId, selectedOption]) => ({ questionId, selectedOption })),
+          timeUsed,
+        }),
+      });
+      setMockResult(data.result);
+      setView("result");
+      if (user?.role === "student") {
+        checkLeaderboardProgress()
+          .then((progress) => {
+            if (progress.milestone && progress.currentRank !== null) {
+              setRankPopup({ milestone: progress.milestone, currentRank: progress.currentRank });
+            }
+          })
+          .catch((error: unknown) => setAppError(error instanceof Error ? error.message : "Could not check your leaderboard progress."));
+      }
+    } finally {
+      window.clearTimeout(timeoutId);
+    }
+  };
   function openAttemptResult(item: Attempt) { setSelectedCourse(item.course); setMockAttemptType(item.attempt.type ?? "PAST_QUESTION"); setMockResult({ totalQuestions: item.attempt.totalQuestions, correctAnswers: item.attempt.correctAnswers, unanswered: item.attempt.unanswered ?? Math.max(0, item.attempt.totalQuestions - item.attempt.correctAnswers), percentage: item.attempt.percentage, timeUsed: item.attempt.timeUsed }); setMockAttemptId(item.attempt.id); setView("result"); }
   async function logout() { await requestJson("/api/auth/logout", { method: "POST" }).catch(() => undefined); setUser(null); setFavorites([]); setView("landing"); }
   async function deleteAccount() { try { await requestJson("/api/profile", { method: "DELETE" }); setUser(null); setFavorites([]); setCourses([]); setView("landing"); } catch (error) { setAppError(error instanceof Error ? error.message : "Could not delete account."); } }
@@ -704,27 +970,54 @@ export default function HomePage({ initialAuthMode }: { initialAuthMode?: "login
       setFavorites((current) => result.favorite ? current.some((item) => item.id === course.id) ? current : [...current, course] : current.filter((item) => item.id !== course.id));
     } catch (error) { setAppError(error instanceof Error ? error.message : "Could not update saved course."); }
   }
-  function onAuthSuccess(nextUser: User) { setUser(nextUser); setFavorites([]); setView("dashboard"); if (initialAuthMode) window.history.replaceState(null, "", "/"); }
+  function onAuthSuccess(nextUser: User) {
+    setUser(nextUser);
+    setFavorites([]);
+    setView("dashboard");
+    if (redirectAfterAuth?.startsWith("/") && !redirectAfterAuth.startsWith("//")) {
+      window.location.assign(redirectAfterAuth);
+    } else if (initialAuthMode) {
+      window.history.replaceState(null, "", "/");
+    }
+  }
   if (!user && (view === "login" || view === "signup")) return <AuthScreen mode={authMode} setMode={setAuthMode} onSuccess={onAuthSuccess} onBackHome={() => { setView("landing"); if (initialAuthMode) window.history.replaceState(null, "", "/"); }}/>;
   if (!user && view === "courses") return <GuestCourses courses={courses} onLogin={() => goAuth("login")} onSignup={() => goAuth("signup")} onOpenCourse={(course) => { setSelectedCourse(course); goAuth("signup"); }} coursesLoading={coursesLoading} coursesError={coursesError}/ >;
-  if (!user) return <Landing onLogin={() => goAuth("login")} onSignup={() => goAuth("signup")} onExplore={() => { setView("courses"); }}/ >;
-  const aiCourses: AiCourse[] = courses.map(({ id, code, title }) => ({ id, code, title }));
+  if (!user) return <Landing />;
+  const aiCourses: AiCourse[] = courses.map(({ id, code, title }) => ({
+    id,
+    code,
+    title,
+    favorite: favorites.some((favorite) => favorite.id === id),
+  }));
   const body = view === "dashboard" ? <Dashboard user={user} onView={setView} onCourse={openCourse} onMock={(course) => startSetup(course)} onViewAll={() => setView("courses")} courses={courses} favorites={favorites} renderDatabase onAttempt={openAttemptResult}/>
     : view === "courses" ? <CourseLibrary courses={courses} onCourse={openCourse} onMock={startSetup} favorites={favorites} onFavorite={toggleFavorite} loading={coursesLoading} error={coursesError}/>
     : view === "saved" ? <SavedCourses favorites={favorites} onCourse={openCourse} onMock={startSetup} onFavorite={toggleFavorite} onBrowse={() => setView("courses")}/>
-    : view === "course" ? user.role === "student" ? <StudentCourseContent key={selectedCourse.id} course={selectedCourse} onBack={() => setView("courses")} onMock={(year, count) => startSetup(selectedCourse, year ?? null, count ?? selectedCourse.questionCount)}/> : <CourseDetail course={selectedCourse} onBack={() => setView("courses")} onMock={() => startSetup(selectedCourse)} onSummary={() => setView("summary")} onAiChat={() => { setAssistantCourseId(selectedCourse.id); setView("ai-chat"); }} favorite={favorites.some((item) => item.id === selectedCourse.id)} onFavorite={() => toggleFavorite(selectedCourse)}/>
+    : view === "course" ? <StudentCourseContent key={selectedCourse.id} course={selectedCourse} initialUnit={performanceUnitTarget?.courseId === selectedCourse.id ? performanceUnitTarget : null} onInitialUnitOpened={clearPerformanceUnitTarget} onBack={() => setView("courses")} onMock={(year, count) => startSetup(selectedCourse, year ?? null, count ?? selectedCourse.questionCount)}/>
     : view === "setup" ? <Setup course={selectedCourse} onBack={() => setView("course")} onStart={startMock}/>
-    : view === "mock" ? (mockQuestions.length ? <MockScreen course={selectedCourse} questions={mockQuestions} durationMinutes={mockDurationMinutes} userId={user.id} initialFlaggedQuestionIds={mockFlaggedQuestionIds} onSubmit={submitMock}/> : <EmptyState title="No questions available" text="This mock could not be started because there are no questions to load."/>)
+    : view === "mock" ? (mockQuestions.length ? <MockScreen course={selectedCourse} questions={mockQuestions} durationMinutes={mockDurationMinutes} userId={user.id} attemptId={mockAttemptId} initialFlaggedQuestionIds={mockFlaggedQuestionIds} onSubmit={submitMock}/> : <EmptyState title="No questions available" text="This mock could not be started because there are no questions to load."/>)
     : view === "result" && mockResult ? <ResultView course={selectedCourse} attemptId={mockAttemptId} attemptType={mockAttemptType} result={mockResult} onReview={() => setView("review")} onBack={() => setView(mockAttemptType === "AI_PRACTICE" ? "ai-practice" : "course")}/>
     : view === "review" ? <ReviewView key={mockAttemptId} course={selectedCourse} attemptId={mockAttemptId} onBack={() => setView("result")} onRetake={() => setView("setup")}/>
     : view === "ai-chat" ? <AiStudyAssistant courses={aiCourses} initialCourseId={assistantCourseId}/>
-    : view === "ai-performance" ? <AiPerformanceAnalysis/>
-    : view === "ai-practice" ? <AiPracticePanel courses={aiCourses} onSubmitted={(attemptId, result, courseId) => { setMockAttemptId(attemptId); setMockAttemptType("AI_PRACTICE"); setMockResult(result); const course = courses.find((item) => item.id === courseId); if (course) setSelectedCourse(course); }} onOpenReview={() => setView("review")}/>
-    : view === "history" ? user.role === "student" ? <StudentHistory onOpen={openAttemptResult}/> : <History onOpen={openAttemptResult}/>
-    : view === "requests" ? user.role === "student" ? <StudentRequests onBack={() => setView("dashboard")}/> : <Requests onBack={() => setView("dashboard")}/>
+    : view === "performance" ? <PerformanceDashboard
+      onPracticeTopic={(courseId, topic) => { setPerformancePracticeTarget({ courseId, topic }); setView("ai-practice"); }}
+      onReadUnit={(courseId, moduleId, unitId) => {
+        const course = courses.find((item) => item.id === courseId);
+        if (course) {
+          setSelectedCourse(course);
+          setPerformanceUnitTarget({ courseId, moduleId, unitId });
+          setView("course");
+        }
+      }}
+    />
+    : view === "ai-practice" ? <AiPracticePanel courses={aiCourses} initialCourseId={performancePracticeTarget?.courseId} initialTopic={performancePracticeTarget?.topic} onSubmitted={(attemptId, result, courseId) => { setMockAttemptId(attemptId); setMockAttemptType("AI_PRACTICE"); setMockResult(result); const course = courses.find((item) => item.id === courseId); if (course) setSelectedCourse(course); }} onOpenReview={() => setView("review")}/>
+    : view === "history" ? <StudentHistory onOpen={openAttemptResult}/>
+    : view === "requests" ? <StudentRequests onBack={() => setView("dashboard")}/>
     : view === "leaderboard" ? <Leaderboard/>
-    : view === "profile" ? user.role === "student" ? <StudentProfile user={user} onSave={async (phone) => { const data = await requestJson<{ user: User }>("/api/profile", { method: "PATCH", body: JSON.stringify({ phoneNumber: phone }) }); setUser(data.user); }} onDelete={deleteAccount} onViewActivity={() => setView("history")}/> : <Profile user={user} onSave={async (phone) => { const data = await requestJson<{ user: User }>("/api/profile", { method: "PATCH", body: JSON.stringify({ phoneNumber: phone }) }); setUser(data.user); }}/>
-    : view === "summary" ? <Summary course={selectedCourse} onBack={() => setView("course")} onMock={() => startSetup(selectedCourse)}/>
+    : view === "study-materials" ? <StudentStudyMaterialsPanel/>
+    : view === "profile" ? <StudentProfile user={user} onSave={async (phone) => { const data = await requestJson<{ user: User }>("/api/profile", { method: "PATCH", body: JSON.stringify({ phoneNumber: phone }) }); setUser(data.user); }} onDelete={deleteAccount} onViewActivity={() => setView("history")}/>
     : <Contact/>;
-  return <AppShell user={user} view={view} setView={(nextView) => { if (nextView === "ai-chat") setAssistantCourseId(""); setAppError(""); setView(nextView); }} onLogout={logout} notifications={notifications} onNotificationSelect={selectStudentNotification}>{appError && <div className="portal-error" role="alert">{appError}<button aria-label="Dismiss error" onClick={() => setAppError("")}>×</button></div>}{loading ? <div className="loading-state"><span className="loader"/> Preparing your mock…</div> : body}</AppShell>;
+  return <>
+    <AppShell user={user} view={view} setView={(nextView) => { if (nextView === "ai-chat") setAssistantCourseId(""); setAppError(""); setView(nextView); }} onLogout={logout} notifications={notifications} onNotificationSelect={selectStudentNotification}>{appError && <div className="portal-error" role="alert">{appError}<button aria-label="Dismiss error" onClick={() => setAppError("")}>×</button></div>}{loading ? <div className="loading-state"><span className="loader"/> Preparing your mock…</div> : body}</AppShell>
+    {rankPopup && <LeaderboardRankPopup milestone={rankPopup.milestone} currentRank={rankPopup.currentRank} onClose={() => setRankPopup(null)} onViewLeaderboard={() => { setRankPopup(null); setView("leaderboard"); }}/>}
+  </>;
 }

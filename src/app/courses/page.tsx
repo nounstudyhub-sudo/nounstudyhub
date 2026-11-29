@@ -2,8 +2,13 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
+import { Search } from "lucide-react";
+import { StudyMaterialActions, type CourseStudyMaterials } from "../study-material-actions";
+import PublicHeader from "../public-header";
+import SiteFooter from "../site-footer";
+import CourseSearchEmptyState from "../course-search-empty-state";
 
-type Course = {
+type Course = CourseStudyMaterials & {
   id: string;
   code: string;
   title: string;
@@ -43,36 +48,22 @@ export default function CoursesPage() {
     const normalizedQuery = query.trim().toLocaleLowerCase();
     return courses
       .filter((course) => `${course.code} ${course.title} ${course.description}`.toLocaleLowerCase().includes(normalizedQuery))
-      .sort((first, second) => first.title.localeCompare(second.title, undefined, { sensitivity: "base" }));
+      .sort((first, second) => first.code.localeCompare(second.code, undefined, { sensitivity: "base" }));
   }, [courses, query]);
 
   return (
     <div className="landing-page guest-courses">
-      <nav className="public-nav container">
-        <Link className="brand" href="/">
-          <span className="brand-mark">N</span>
-          <span>NounStudyHub</span>
-        </Link>
-        <div className="public-links">
-          <Link href="/#features">Why NounStudyHub</Link>
-          <Link href="/#how">How it works</Link>
-          <Link href="/#contact">Contact</Link>
-        </div>
-        <div className="nav-actions">
-          <Link className="button button-ghost" href="/login">Log in</Link>
-          <Link className="button" href="/signup">Create account <span aria-hidden="true">→</span></Link>
-        </div>
-      </nav>
+      <PublicHeader activePath="/courses" />
 
       <main className="container">
-        <Link className="courses-back-link" href="/">
-          <span aria-hidden="true">←</span> Back to home
-        </Link>
         <div className="guest-courses-banner">
           <div className="eyebrow">EXPLORE COURSES</div>
           <h2>Browse every course on NounStudyHub.</h2>
           <p>Preview the full library before you sign in. Create an account to start practising.</p>
         </div>
+        <p className="guest-courses-notice">
+          Course materials remain the property of their respective rights holders. Read our <Link href="/copyright">copyright notice</Link>.
+        </p>
 
         <div className="library-toolbar">
           <label className="search-field">
@@ -119,6 +110,7 @@ export default function CoursesPage() {
                   <span>{course.questionCount} questions</span>
                   <span>{course.moduleCount} modules</span>
                 </div>
+                <StudyMaterialActions course={course} />
                 <div className="course-card-actions">
                   <Link className="button button-secondary" href="/signup">
                     View Course <span aria-hidden="true">→</span>
@@ -128,12 +120,10 @@ export default function CoursesPage() {
             ))}
           </div>
         ) : (
-          <div className="empty-state">
-            <h3>{query.trim() ? "No courses found" : "No courses available"}</h3>
-            <p>{query.trim() ? "Try a different course code or title." : "Courses will appear here when they are available."}</p>
-          </div>
+          <CourseSearchEmptyState searchQuery={query} icon={<Search size={20} aria-hidden="true"/>}/>
         )}
       </main>
+      <SiteFooter />
     </div>
   );
 }

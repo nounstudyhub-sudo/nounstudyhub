@@ -4,6 +4,7 @@ import { Course, MockAnswer, MockAttempt, objectIdOrNull } from "@/db/models";
 import { requireUser } from "@/lib/auth";
 import { aiErrorResponse, aiText, generateAiResponse } from "@/lib/ai";
 import { prepareAiPracticeQuestions, type GeneratedPracticeQuestion } from "@/lib/ai-practice-questions";
+import { MCQ_QUALITY_AUDIT_RULES } from "@/lib/mcq-quality-rules";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -45,10 +46,13 @@ export async function POST(request: Request) {
       responseMimeType: "application/json",
       maxOutputTokens: Math.min(30000, count * 550),
       prompt: [
+        "You are an expert academic exam question generator and independent factual auditor for NOUN course materials.",
+        MCQ_QUALITY_AUDIT_RULES,
         `Create exactly ${count} original ${difficulty} practice questions about the supplied topic. ${typeInstructions}`,
         "Return only valid JSON with this shape: {\"questions\":[{\"questionType\":\"MCQ\"|\"TF\",\"question\":string,\"options\":{\"A\":string,\"B\":string,\"C\":string,\"D\":string},\"correctAnswer\":\"A\"|\"B\"|\"C\"|\"D\",\"explanation\":string}]}",
-        "For TF questions set options A and B to exactly True and False, leave C and D empty strings, and use correctAnswer A or B. For MCQ questions provide four distinct, non-empty options and use the exact correct option letter.",
-        "Each question must have one clear, uniquely correct answer. Do not copy known exam questions. Avoid Markdown asterisks in explanations.",
+        "For TF questions set options A and B to exactly True and False, leave C and D empty strings, and use correctAnswer A or B. For MCQs provide four distinct, non-empty, category-matched options and set correctAnswer to the independently verified answer letter.",
+        "For EXCEPT/NOT MCQs, exactly three options must be valid positive examples of the requested category and the keyed answer must be the single exception.",
+        "Every answer must be factually verified and uniquely defensible. Do not copy known exam questions. Avoid Markdown asterisks in explanations.",
         "These are suggestions only; do not create or modify a CBT attempt or question bank.",
         `Course: ${course.code} — ${course.title}`,
         `Topic: <student_input>${topic}</student_input>`,

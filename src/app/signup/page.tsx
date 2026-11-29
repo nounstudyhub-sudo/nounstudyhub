@@ -1,5 +1,5 @@
-import HomePage from "../page";
+import SupabaseSignupPage from "../auth/signup/page";
 
 export default function SignupPage() {
-  return <HomePage initialAuthMode="signup" />;
+  return <SupabaseSignupPage />;
 }

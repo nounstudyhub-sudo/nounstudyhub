@@ -1,0 +1,270 @@
+.page {
+  min-height: 100vh;
+  background: #fbfdfb;
+  color: #132019;
+}
+
+.hero {
+  padding-top: clamp(72px, 10vw, 132px);
+  padding-bottom: clamp(76px, 10vw, 128px);
+  text-align: center;
+}
+
+.eyebrow {
+  color: #0f8d5d;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: .14em;
+}
+
+.hero h1 {
+  max-width: 850px;
+  margin: 18px auto;
+  font-family: var(--font-display), Georgia, serif;
+  font-size: clamp(42px, 7vw, 76px);
+  font-weight: 600;
+  letter-spacing: -.055em;
+  line-height: 1.04;
+}
+
+.hero > p {
+  max-width: 720px;
+  margin: 0 auto 28px;
+  color: #66746b;
+  font-size: 16px;
+  line-height: 1.8;
+}
+
+.hero > a {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.heroNote {
+  margin-top: 21px;
+  color: #8a968e;
+  font-size: 11px;
+}
+
+.pillarsSection {
+  background: #f0f8f2;
+}
+
+.sectionInner,
+.stepsSection {
+  padding-top: 88px;
+  padding-bottom: 94px;
+}
+
+.sectionIntro {
+  max-width: 640px;
+  margin-bottom: 35px;
+}
+
+.sectionIntro h2,
+.cta h2 {
+  margin: 12px 0 0;
+  font-family: var(--font-display), Georgia, serif;
+  font-size: clamp(30px, 4vw, 43px);
+  font-weight: 600;
+  letter-spacing: -.045em;
+  line-height: 1.12;
+}
+
+.pillars {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 17px;
+}
+
+.pillar {
+  padding: 27px 25px 29px;
+  border: 1px solid #e2ece4;
+  border-radius: 15px;
+  background: #fff;
+}
+
+.pillarTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 25px;
+}
+
+.pillarNumber,
+.stepNumber {
+  color: #96a79b;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: .1em;
+}
+
+.pillarIcon {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  place-items: center;
+  border-radius: 12px;
+  background: #e8f7ee;
+  color: #0f8d5d;
+}
+
+.anchorHeading {
+  scroll-margin-top: 6rem;
+}
+
+.pillar h2,
+.step h2 {
+  margin: 0 0 10px;
+  font-family: var(--font-display), Georgia, serif;
+  font-size: 23px;
+  font-weight: 600;
+  letter-spacing: -.035em;
+}
+
+.pillar p,
+.step p,
+.cta p {
+  margin: 0;
+  color: #68766d;
+  font-size: 13px;
+  line-height: 1.8;
+}
+
+.stepsSection {
+  padding-top: 94px;
+}
+
+.steps {
+  border-top: 1px solid #e3ebe4;
+}
+
+.step {
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr) 24px;
+  align-items: start;
+  gap: 18px;
+  padding: 24px 12px;
+  border-bottom: 1px solid #e3ebe4;
+  border-radius: 8px;
+  color: inherit;
+  cursor: pointer;
+  text-decoration: none;
+  transition: background .2s ease, border-color .2s ease, padding .2s ease;
+}
+
+.step:hover {
+  padding-right: 18px;
+  padding-left: 18px;
+  border-bottom-color: #cfe3d3;
+  background: #f4faf5;
+}
+
+.stepNumber {
+  padding-top: 4px;
+}
+
+.step h2 {
+  font-size: 20px;
+}
+
+.step p {
+  max-width: 700px;
+}
+
+.stepArrow {
+  margin-top: 3px;
+  color: #0f8d5d;
+  transition: transform .2s ease;
+}
+
+.step:hover .stepArrow {
+  transform: translateX(.25rem);
+}
+
+.cta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 28px;
+  margin-bottom: 78px;
+  padding: 39px 44px;
+  border-radius: 18px;
+  background: #123a2b;
+  color: white;
+}
+
+.cta .eyebrow {
+  color: #9be0b0;
+}
+
+.cta h2 {
+  max-width: 570px;
+  font-size: clamp(27px, 3.5vw, 38px);
+}
+
+.cta p {
+  margin-top: 10px;
+  color: #d3e2d7;
+}
+
+.cta > a {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  background: #e6f7eb;
+  color: #16613f;
+}
+
+@media (max-width: 720px) {
+  .hero {
+    padding-top: 66px;
+    padding-bottom: 72px;
+  }
+
+  .hero h1 {
+    font-size: clamp(39px, 11vw, 54px);
+  }
+
+  .hero > p {
+    font-size: 14px;
+  }
+
+  .sectionInner,
+  .stepsSection {
+    padding-top: 66px;
+    padding-bottom: 70px;
+  }
+
+  .pillars {
+    grid-template-columns: 1fr;
+  }
+
+  .pillar {
+    padding: 23px;
+  }
+
+  .step {
+    grid-template-columns: 35px minmax(0, 1fr) 20px;
+    gap: 11px;
+    padding: 21px 5px;
+  }
+
+  .step:hover {
+    padding-right: 8px;
+    padding-left: 8px;
+  }
+
+  .step h2 {
+    font-size: 18px;
+  }
+
+  .cta {
+    align-items: flex-start;
+    flex-direction: column;
+    margin-bottom: 55px;
+    padding: 29px 25px;
+  }
+}

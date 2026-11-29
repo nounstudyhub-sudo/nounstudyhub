@@ -6,21 +6,27 @@ export async function GET(request: Request) {
   try {
     const user = await requireUser();
     await connectToDatabase();
-    const period = new URL(request.url).searchParams.get("period") ?? "all";
-    const cutoff = period === "week" ? new Date(Date.now() - 7 * 86400000) : period === "month" ? new Date(Date.now() - 30 * 86400000) : null;
-    const periodFilter = cutoff ? { startedAt: { $gte: cutoff } } : {};
+    const requestedPeriod = new URL(request.url).searchParams.get("period");
+    const period = requestedPeriod === "last_month" ? "last_month" : "this_month";
+    const now = new Date();
+    const startOfCurrentMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+    const startOfLastMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
+    const endOfLastMonth = new Date(startOfCurrentMonth.getTime() - 1);
+    const periodFilter = period === "last_month"
+      ? { submittedAt: { $gte: startOfLastMonth, $lte: endOfLastMonth } }
+      : { submittedAt: { $gte: startOfCurrentMonth, $lte: now } };
     const pastQuestionFilter = { $or: [{ type: "PAST_QUESTION" }, { type: { $exists: false } }] };
-    const myCourseIds = await MockAttempt.distinct("courseId", { userId: user.id, submittedAt: { $ne: null }, ...pastQuestionFilter });
+    const myCourseIds = await MockAttempt.distinct("courseId", { userId: user._id, ...pastQuestionFilter, ...periodFilter });
     const [candidateRows, myStatsRows] = await Promise.all([
       MockAttempt.aggregate([
-        { $match: { userId: { $ne: user._id }, submittedAt: { $ne: null }, ...pastQuestionFilter, ...periodFilter } },
+        { $match: { userId: { $ne: user._id }, ...pastQuestionFilter, ...periodFilter } },
         { $group: { _id: "$userId", average: { $avg: "$percentage" }, attempts: { $sum: 1 }, courses: { $addToSet: "$courseId" } } },
         { $match: { attempts: { $gte: 2 } } },
         { $addFields: { shared: { $size: { $setIntersection: ["$courses", myCourseIds] } } } },
         { $sort: { shared: -1, average: -1, attempts: -1 } },
       ]),
       MockAttempt.aggregate([
-        { $match: { userId: user._id, submittedAt: { $ne: null }, ...pastQuestionFilter, ...periodFilter } },
+        { $match: { userId: user._id, ...pastQuestionFilter, ...periodFilter } },
         { $group: { _id: null, average: { $avg: "$percentage" }, attempts: { $sum: 1 }, courses: { $addToSet: "$courseId" } } },
       ]),
     ]);
@@ -46,7 +52,7 @@ export async function GET(request: Request) {
 
     // Where the signed-in student would sit, based on their own average.
     let myRank: number | null = null;
-    if (eligible) {
+    if (eligible && suitable.length > 0) {
       const ahead = suitable.filter((row) => Number(row.average) > myAverage).length;
       myRank = ahead + 1;
     }

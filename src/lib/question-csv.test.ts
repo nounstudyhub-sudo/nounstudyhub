@@ -10,6 +10,7 @@ import {
 import { stripMarkdownAsterisks } from "./ai-text";
 import { prepareAiPracticeQuestions } from "./ai-practice-questions";
 import { inferMockQuestionType, prepareMockQuestion } from "./mock-question-types";
+import { normalizeStudyMarkdown } from "./markdown-headings";
 
 const validQuestion = [
   "Which term describes the next best alternative forgone?",
@@ -191,20 +192,39 @@ test("an unreadable PDF result with only the header contains no importable quest
   assert.match(csvPrompt, /if the PDF is unreadable; return only the header/);
 });
 
-test("prompt instructs verification of printed keys, fill-in-the-blank conversion, and uncertainty review", () => {
+test("prompt enforces key verification, option quality, negative-stem logic, and the requested CSV schema", () => {
   assert.match(csvPrompt, /Create and attach a file named question-bank-import\.csv/);
   assert.match(csvPrompt, /do not ask a follow-up question/i);
   assert.match(csvPrompt, /return the complete raw CSV as the only response/);
-  assert.match(csvPrompt, /bold, dark answer printed beneath each question/);
-  assert.match(csvPrompt, /do not blindly trust the printed key/);
-  assert.match(csvPrompt, /clearly wrong and.*high confidence/);
-  assert.match(csvPrompt, /If the corrected answer is not among the supplied choices, replace the incorrect choice with it/);
-  assert.match(csvPrompt, /Check that answer against reliable subject knowledge/);
-  assert.match(csvPrompt, /Preserve each original fill-in-the-blank in the question text/);
-  assert.match(csvPrompt, /exactly four non-empty, distinct/);
+  assert.match(csvPrompt, /Do not blindly rely on formatted answer keys/i);
+  assert.match(csvPrompt, /same grammatical and thematic category/i);
+  assert.match(csvPrompt, /exactly three options are valid positive examples/i);
+  assert.match(csvPrompt, /single option that does not belong/i);
+  assert.match(csvPrompt, /realistic, contextually aligned/i);
+  assert.match(csvPrompt, /Question,Option_A,Option_B,Option_C,Option_D,Correct_Answer,Explanation/);
   assert.match(csvPrompt, /REVIEW REQUIRED/);
-  assert.match(csvPrompt, /exactly eight fields/);
-  assert.match(csvPrompt, /questionType to TF/);
-  assert.match(csvPrompt, /Do not use Markdown asterisks/);
+  assert.match(csvPrompt, /exactly seven fields/);
   assert.doesNotMatch(csvPrompt, /exactly 7 commas/i);
+});
+
+test("imports PDF-helper seven-column CSV and infers MCQ or TF", () => {
+  const csv = [
+    "Question,Option_A,Option_B,Option_C,Option_D,Correct_Answer,Explanation",
+    '"Which is NOT a financial decision?",Investment,Financing,Dividend,Accounting,D,"Accounting is a record-keeping function."',
+    "Is water composed of hydrogen and oxygen?,True,False,,,A,Water has the chemical formula H2O.",
+  ].join("\n");
+  const result = validateQuestionCsv(csv);
+
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.questions.length, 2);
+  assert.equal(result.questions[0].questionType, "MCQ");
+  assert.equal(result.questions[0].correctAnswer, "D");
+  assert.equal(result.questions[1].questionType, "TF");
+  assert.equal(result.questions[1].correctAnswer, "A");
+});
+
+test("normalizes standalone bold study headings to Markdown headings", () => {
+  const markdown = normalizeStudyMarkdown("**1.0 Nature and Scope of Accounting**\n\n**1.1 Definition**\n\nA concise explanation.");
+
+  assert.equal(markdown, "## 1.0 Nature and Scope of Accounting\n\n### 1.1 Definition\n\nA concise explanation.");
 });

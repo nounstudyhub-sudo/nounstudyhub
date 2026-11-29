@@ -1,0 +1,671 @@
+.landingNav {
+  display: grid;
+  height: 82px;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 20px;
+}
+
+.landingNavLinks {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(14px, 2vw, 28px);
+  color: #637169;
+  font-size: 11px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.landingNavLinks a:hover {
+  color: var(--green);
+}
+
+.courseNav :global(.public-links) {
+  display: flex;
+}
+
+.courseNav :global(.public-links) a:hover {
+  color: var(--green);
+}
+
+.landingNav :global(.nav-actions) {
+  gap: 4px;
+}
+
+.landingNav :global(.nav-actions .button) {
+  padding: 10px 12px;
+  font-size: 11px;
+}
+
+.heroSplit {
+  min-height: 620px;
+  grid-template-columns: minmax(0, 0.88fr) minmax(0, 1.12fr);
+  gap: 34px;
+  padding-top: 48px;
+  padding-bottom: 60px;
+  background: radial-gradient(ellipse at 75% 48%, #e8f7ee 0%, #fbfdfb 54%);
+}
+
+.heroSplit :global(.hero-copy) {
+  min-width: 0;
+  padding-bottom: 0;
+  text-align: left;
+}
+
+.heroSplit :global(.hero-copy h1) {
+  font-size: clamp(40px, 4.2vw, 61px);
+}
+
+.heroSplit :global(.hero-copy p) {
+  max-width: 475px;
+  margin: 0;
+}
+
+.heroSplit :global(.hero-copy .eyebrow),
+.heroSplit :global(.hero-actions),
+.heroProof {
+  justify-content: flex-start;
+}
+
+.heroProof {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 39px;
+}
+
+.heroProof strong,
+.heroProof small {
+  display: block;
+}
+
+.heroProof strong {
+  color: #26382c;
+  font-size: 12px;
+}
+
+.heroProof small {
+  margin-top: 4px;
+  color: #8a958e;
+  font-size: 11px;
+}
+
+.heroVisual {
+  min-width: 0;
+  height: auto;
+  min-height: 450px;
+}
+
+.heroVisual :global(.hero-glow) {
+  width: min(520px, 100%);
+  height: 520px;
+}
+
+.dashboardPreview {
+  width: 100%;
+  min-height: 0;
+  overflow: hidden;
+  transform: none;
+  border: 1px solid #e6e9e3;
+  border-radius: 17px;
+  background: #faf8f5;
+  box-shadow: 0 24px 60px rgb(19 32 25 / 15%);
+}
+
+.previewBar {
+  height: 34px;
+  padding: 0 12px;
+  background: #fff;
+  font-size: 9px;
+}
+
+.previewDots {
+  color: #b5c3b9;
+  font-size: 8px;
+  letter-spacing: 2px;
+}
+
+.previewBar :global(.preview-notice) {
+  width: 21px;
+  height: 21px;
+}
+
+.dashboardLayout {
+  display: grid;
+  min-height: 410px;
+  grid-template-columns: 154px minmax(0, 1fr);
+}
+
+.dashboardSidebar {
+  padding: 15px 9px 12px;
+  border-right: 1px solid #e9ece7;
+  background: #fff;
+}
+
+.dashboardBrand {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 1px 21px;
+  color: #26382d;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  white-space: nowrap;
+}
+
+.dashboardBrand :global(.brand-mark) {
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  font-size: 12px;
+}
+
+.dashboardLabel {
+  display: block;
+  margin: 0 0 7px 5px;
+  color: #a0aaa3;
+  font-size: 7px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+}
+
+.dashboardSidebarNav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dashboardSidebarNav a {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 6px;
+  border-radius: 6px;
+  color: #7e8b81;
+  font-size: 8px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.dashboardSidebarNav a:hover,
+.dashboardSidebarNav a.selected {
+  background: #eaf7ee;
+  color: #087349;
+}
+
+.dashboardSidebarNav svg {
+  width: 12px;
+  height: 12px;
+  flex: 0 0 auto;
+  stroke-width: 1.8;
+}
+
+.yourSpaceLabel {
+  margin-top: 18px;
+}
+
+.dashboardMain {
+  min-width: 0;
+  padding: 18px 17px 15px;
+  background: #faf8f5;
+}
+
+.dashboardWelcome {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dashboardWelcome small {
+  color: #99a49b;
+  font-size: 7px;
+  font-weight: 750;
+  letter-spacing: 0.06em;
+}
+
+.dashboardWelcome h2 {
+  margin: 5px 0 3px;
+  color: #203329;
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.045em;
+}
+
+.dashboardWelcome h2 span {
+  color: #0f8d5d;
+}
+
+.dashboardWelcome p {
+  margin: 0;
+  color: #849087;
+  font-size: 8px;
+}
+
+.dashboardAvatar {
+  display: grid;
+  width: 29px;
+  height: 29px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 9px;
+  background: #d5eddb;
+  color: #17683f;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.dashboardStats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+  margin-top: 16px;
+}
+
+.statCard {
+  position: relative;
+  min-width: 0;
+  min-height: 73px;
+  padding: 9px 8px;
+  border: 1px solid #e7e9e2;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.statCard small {
+  display: block;
+  margin-top: 5px;
+  color: #849087;
+  font-size: 7px;
+  white-space: nowrap;
+}
+
+.statCard strong {
+  display: block;
+  margin-top: 4px;
+  color: #25372b;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.06em;
+}
+
+.statCard strong em {
+  color: inherit;
+  font: inherit;
+  font-style: normal;
+  vertical-align: baseline;
+}
+
+.statIcon {
+  display: grid;
+  width: 20px;
+  height: 20px;
+  place-items: center;
+  border-radius: 6px;
+}
+
+.statIcon svg {
+  width: 11px;
+  height: 11px;
+}
+
+.mint {
+  background: #e6f5e9;
+  color: #13804e;
+}
+
+.blue {
+  background: #eaf1fa;
+  color: #437bb4;
+}
+
+.sand {
+  background: #fff3dc;
+  color: #bd8230;
+}
+
+.sectionHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  margin: 16px 0 7px;
+}
+
+.sectionHeading > strong {
+  color: #304136;
+  font-size: 9px;
+}
+
+.sectionHeading > a {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  color: #0f8d5d;
+  font-size: 7px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.sectionHeading > a svg {
+  width: 10px;
+  height: 10px;
+}
+
+.previewCourse {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px;
+  border: 1px solid #e7e9e2;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.courseCode {
+  display: grid;
+  width: 29px;
+  height: 29px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 7px;
+  background: #e9f1fb;
+  color: #3979b2;
+  font-size: 8px;
+  font-weight: 800;
+}
+
+.courseInfo {
+  min-width: 0;
+  flex: 1;
+}
+
+.courseInfo strong,
+.courseInfo small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.courseInfo strong {
+  color: #35453a;
+  font-size: 8px;
+}
+
+.courseInfo small {
+  margin-top: 3px;
+  color: #849087;
+  font-size: 7px;
+}
+
+.courseInfo i {
+  display: block;
+  height: 3px;
+  margin-top: 7px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: #e7f0e8;
+}
+
+.courseInfo i b {
+  display: block;
+  width: 62%;
+  height: 100%;
+  border-radius: inherit;
+  background: #53b879;
+}
+
+.courseArrow {
+  display: grid;
+  width: 22px;
+  height: 22px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 6px;
+  background: #f0f8f2;
+  color: #0f8d5d;
+}
+
+.courseArrow svg {
+  width: 12px;
+  height: 12px;
+}
+
+.recentHeading {
+  margin-top: 14px;
+}
+
+.previewAttempt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 9px;
+  border: 1px solid #e7e9e2;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.attemptIcon {
+  display: grid;
+  width: 27px;
+  height: 27px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 7px;
+  background: #edf7ef;
+  color: #17804d;
+}
+
+.attemptIcon svg {
+  width: 13px;
+  height: 13px;
+}
+
+.previewAttempt > span:nth-child(2) {
+  min-width: 0;
+  flex: 1;
+}
+
+.previewAttempt strong,
+.previewAttempt small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.previewAttempt strong {
+  color: #35453a;
+  font-size: 8px;
+}
+
+.previewAttempt small {
+  margin-top: 3px;
+  color: #929d94;
+  font-size: 7px;
+}
+
+.previewAttempt > b {
+  color: #13804e;
+  font-size: 10px;
+}
+
+@media (max-width: 980px) {
+  .heroSplit {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 26px;
+    padding-top: 40px;
+  }
+
+  .heroSplit :global(.hero-copy) {
+    max-width: 720px;
+    margin: 0 auto;
+    text-align: center;
+  }
+
+  .heroSplit :global(.hero-copy .eyebrow),
+  .heroSplit :global(.hero-actions),
+  .heroProof {
+    justify-content: center;
+  }
+
+  .heroSplit :global(.hero-copy p) {
+    margin: 0 auto;
+  }
+
+  .heroVisual {
+    width: min(700px, 100%);
+    min-height: 0;
+    margin: 0 auto;
+  }
+}
+
+@media (max-width: 720px) {
+  .landingNav {
+    height: auto;
+    min-height: 67px;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 8px;
+    padding-top: 10px;
+    padding-bottom: 10px;
+  }
+
+  @media (max-width: 767px) {
+    .landingNavLinks,
+    .courseNav :global(.public-links) {
+      display: none;
+    }
+  }
+
+  .landingNavLinks {
+    display: none;
+  }
+
+  .landingNav :global(.nav-actions) {
+    gap: 2px;
+  }
+
+  .landingNav :global(.nav-actions .button) {
+    padding: 8px;
+    font-size: 10px;
+  }
+
+  .heroSplit {
+    gap: 20px;
+    padding-top: 43px;
+    padding-bottom: 48px;
+  }
+
+  .heroSplit :global(.hero-copy h1) {
+    font-size: clamp(39px, 10vw, 50px);
+  }
+
+  .heroSplit :global(.hero-copy p) {
+    font-size: 14px;
+  }
+
+  .heroProof {
+    margin-top: 28px;
+  }
+
+  .dashboardPreview {
+    border-width: 1px;
+    border-radius: 13px;
+  }
+
+  .previewBar {
+    height: 29px;
+  }
+
+  .dashboardLayout {
+    min-height: 0;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dashboardSidebar {
+    display: none;
+  }
+
+  .dashboardMain {
+    padding: 14px 12px 12px;
+  }
+
+  .dashboardWelcome h2 {
+    font-size: 15px;
+  }
+
+  .dashboardStats {
+    gap: 5px;
+    margin-top: 12px;
+  }
+
+  .statCard {
+    min-height: 67px;
+    padding: 7px 6px;
+  }
+
+  .statCard small {
+    font-size: 7px;
+  }
+
+  .statCard strong {
+    font-size: 16px;
+  }
+
+  .sectionHeading {
+    margin-top: 13px;
+  }
+
+  .sectionHeading > strong {
+    font-size: 8px;
+  }
+
+  .previewCourse {
+    padding: 7px;
+  }
+
+  .recentHeading {
+    margin-top: 12px;
+  }
+}
+
+@media (max-width: 380px) {
+  .landingNav :global(.brand) {
+    gap: 6px;
+    font-size: 15px;
+  }
+
+  .landingNav :global(.brand-mark) {
+    width: 27px;
+    height: 27px;
+    font-size: 14px;
+  }
+
+  .landingNav :global(.nav-actions .button) {
+    padding: 7px 6px;
+    font-size: 9px;
+  }
+
+  .landingNavLinks {
+    font-size: 9px;
+  }
+
+  .dashboardMain {
+    padding: 12px 9px 10px;
+  }
+
+  .dashboardStats {
+    gap: 4px;
+  }
+
+  .statCard {
+    padding: 6px 4px;
+  }
+
+  .statCard small {
+    font-size: 6px;
+  }
+}

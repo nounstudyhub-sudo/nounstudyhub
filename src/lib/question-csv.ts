@@ -9,6 +9,16 @@ export const QUESTION_CSV_HEADERS = [
   "explanation",
 ] as const;
 
+export const LEGACY_QUESTION_CSV_HEADERS = [
+  "Question",
+  "Option_A",
+  "Option_B",
+  "Option_C",
+  "Option_D",
+  "Correct_Answer",
+  "Explanation",
+] as const;
+
 export type ImportedQuestion = {
   question: string;
   questionType: "MCQ" | "FBQ" | "TF";
@@ -103,13 +113,16 @@ export function validateQuestionCsv(input: string): ParsedQuestionCsv {
     const clean = index === 0 ? value.replace(/^\uFEFF/, "") : value;
     return clean.trim();
   });
+  const isLegacyFormat = normalizedHeader?.length === LEGACY_QUESTION_CSV_HEADERS.length
+    && LEGACY_QUESTION_CSV_HEADERS.every((value, index) => normalizedHeader[index] === value);
+  const isApplicationFormat = normalizedHeader?.length === QUESTION_CSV_HEADERS.length
+    && QUESTION_CSV_HEADERS.every((value, index) => normalizedHeader[index] === value);
 
-  if (!normalizedHeader || normalizedHeader.length !== QUESTION_CSV_HEADERS.length
-    || QUESTION_CSV_HEADERS.some((value, index) => normalizedHeader[index] !== value)) {
+  if (!isLegacyFormat && !isApplicationFormat) {
     return {
       questions: [],
       detected: rows.length,
-      errors: [`CSV header must be exactly: ${QUESTION_CSV_HEADERS.join(",")}.`],
+      errors: [`CSV header must be exactly: ${QUESTION_CSV_HEADERS.join(",")} or ${LEGACY_QUESTION_CSV_HEADERS.join(",")}.`],
     };
   }
 
@@ -118,14 +131,21 @@ export function validateQuestionCsv(input: string): ParsedQuestionCsv {
 
   rows.forEach((cells, rowIndex) => {
     const line = rowIndex + 2;
-    if (cells.length !== QUESTION_CSV_HEADERS.length) {
-      errors.push(`Row ${line}: expected ${QUESTION_CSV_HEADERS.length} columns, found ${cells.length}.`);
+    const expectedColumns = isLegacyFormat ? LEGACY_QUESTION_CSV_HEADERS.length : QUESTION_CSV_HEADERS.length;
+    if (cells.length !== expectedColumns) {
+      errors.push(`Row ${line}: expected ${expectedColumns} columns, found ${cells.length}.`);
       return;
     }
 
-    const [question, rawType, optionA, optionB, optionC, optionD, rawAnswer, explanation] =
-      cells.map((value) => value.trim());
-    const questionType = rawType.toUpperCase();
+    const [question, rawType, optionA, optionB, optionC, optionD, rawAnswer, explanation] = isLegacyFormat
+      ? [cells[0], "", cells[1], cells[2], cells[3], cells[4], cells[5], cells[6]].map((value) => value.trim())
+      : cells.map((value) => value.trim());
+    const inferredType = isLegacyFormat
+      ? optionA.toLowerCase() === "true" && optionB.toLowerCase() === "false" && !optionC && !optionD
+        ? "TF"
+        : "MCQ"
+      : rawType;
+    const questionType = inferredType.toUpperCase();
     const correctAnswer = questionType === "FBQ" ? rawAnswer : rawAnswer.toUpperCase();
 
     if (/^REVIEW REQUIRED\s*:/i.test(explanation)) {

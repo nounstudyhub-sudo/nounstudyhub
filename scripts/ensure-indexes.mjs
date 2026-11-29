@@ -9,6 +9,8 @@ const indexes = {
   users: [
     [{ username: 1 }, { unique: true, collation: { locale: "en", strength: 2 }, name: "users_username_ci_unique" }],
     [{ matriculationNumber: 1 }, { unique: true, name: "users_matriculation_unique" }],
+    [{ email: 1 }, { unique: true, sparse: true, name: "users_email_unique" }],
+    [{ supabaseUserId: 1 }, { unique: true, sparse: true, name: "users_supabase_id_unique" }],
   ],
   sessions: [
     [{ token: 1 }, { unique: true, name: "sessions_token_unique" }],

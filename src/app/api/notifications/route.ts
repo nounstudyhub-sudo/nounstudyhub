@@ -8,7 +8,7 @@ export async function GET() {
     await connectToDatabase();
     const filter = user.role === "admin"
       ? { userId: null, type: { $in: ["admin", "QUESTION_FLAGGED"] } }
-      : { $or: [{ userId: user.id, type: "student" }, { userId: null, type: "broadcast" }] };
+      : { $or: [{ userId: user.id, type: { $in: ["student", "flag_resolved"] } }, { userId: null, type: "broadcast" }] };
     const [rows, unreadCount] = await Promise.all([
       Notification.find(filter).sort({ createdAt: -1 }).limit(30).lean(),
       Notification.countDocuments({ ...filter, readAt: null }),
@@ -28,7 +28,7 @@ export async function PATCH(request: Request) {
     if (!id) return Response.json({ error: "Notification not found." }, { status: 404 });
     const audience = user.role === "admin"
       ? { userId: null, type: { $in: ["admin", "QUESTION_FLAGGED"] } }
-      : { $or: [{ userId: user.id, type: "student" }, { userId: null, type: "broadcast" }] };
+      : { $or: [{ userId: user.id, type: { $in: ["student", "flag_resolved"] } }, { userId: null, type: "broadcast" }] };
     const notification = await Notification.findOneAndUpdate({ _id: id, ...audience }, { read: true, readAt: new Date() }, { new: true }).lean();
     if (!notification) return Response.json({ error: "Notification not found." }, { status: 404 });
     const unreadCount = await Notification.countDocuments({ ...audience, readAt: null });

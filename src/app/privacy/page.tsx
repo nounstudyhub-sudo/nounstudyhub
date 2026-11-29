@@ -8,14 +8,14 @@ export const metadata: Metadata = {
 
 export default function PrivacyPage() {
   return (
-    <LegalShell title="Privacy Policy" updated="September 2026">
+    <LegalShell title="Privacy Policy" updated="September 2026" activePath="/privacy">
       <p>
         NounStudyHub (&ldquo;we&rdquo;, &ldquo;our&rdquo; or &ldquo;us&rdquo;) is committed to protecting your privacy. This Privacy Policy explains what information we collect when you use our platform, how we use it, and the choices you have. By using NounStudyHub, you agree to the practices described here.
       </p>
 
       <h2>1. Information we collect</h2>
       <ul>
-        <li><strong>Account information</strong> — the username and matriculation number you provide when you create an account, plus your password (stored securely as a one-way hash, never in plain text).</li>
+        <li><strong>Account information</strong> — the username, matriculation number and email address you provide when you create an account, plus your password (stored securely by the authentication provider, never in plain text). If you choose Google sign-in, we receive the account details Google shares with Supabase.</li>
         <li><strong>Optional contact information</strong> — a phone number, if you choose to add one to your profile. Providing a phone number is always optional.</li>
         <li><strong>Study activity</strong> — the courses you view and favourite, the mocks you attempt, your answers, scores, and progress. This data is used to personalise your experience and power features like history, leaderboards and progress tracking.</li>
         <li><strong>Requests and messages</strong> — course requests you submit and notifications we generate for your account.</li>
@@ -67,7 +67,7 @@ export default function PrivacyPage() {
 
       <h2>8. Cookies and local storage</h2>
       <p>
-        NounStudyHub uses a secure, httpOnly session cookie to keep you signed in. We do not use third-party advertising cookies.
+        NounStudyHub uses secure authentication cookies to keep you signed in. Supabase processes sign-in and password-reset requests for students who choose email or Google authentication. We do not use third-party advertising cookies.
       </p>
 
       <h2>9. Third-party links</h2>

@@ -1,12 +1,24 @@
 import mongoose from "mongoose";
 import { connectToDatabase } from "@/db";
-import { AiUsage, CourseRequest, CourseView, Favorite, MockAnswer, MockAttempt, Notification, Session, StudyProgress, User } from "@/db/models";
+import { AiUsage, CourseRequest, CourseView, Favorite, MockAnswer, MockAttempt, Notification, Session, StudyChat, StudyProgress, User } from "@/db/models";
 import { clearSession, requireUser, publicUser, safeText } from "@/lib/auth";
+import { deleteSupabaseAuthUser } from "@/lib/supabase-auth";
+import { createClient as createSupabaseServerClient } from "@/lib/supabase/server";
 
 export async function GET() {
   try {
     const user = await requireUser();
-    return Response.json({ user: publicUser(user) });
+    let email = user.email?.trim() || null;
+    if (user.supabaseUserId) {
+      const supabase = await createSupabaseServerClient();
+      const { data, error } = await supabase.auth.getUser();
+      if (error && error.name !== "AuthSessionMissingError") throw error;
+      const authUser = data.user;
+      if (authUser && authUser.id === user.supabaseUserId) {
+        email = authUser.email?.trim() || email;
+      }
+    }
+    return Response.json({ user: { ...publicUser(user), email } });
   } catch {
     return Response.json({ error: "Please log in." }, { status: 401 });
   }
@@ -31,6 +43,11 @@ export async function PATCH(request: Request) {
 export async function DELETE() {
   try {
     const user = await requireUser();
+    if (user.supabaseUserId && (!process.env.SUPABASE_SERVICE_ROLE_KEY || !(process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL))) {
+      return Response.json({ error: "Account deletion is temporarily unavailable. Please contact support." }, { status: 503 });
+    }
+    await clearSession();
+    if (user.supabaseUserId) await deleteSupabaseAuthUser(user.supabaseUserId);
     await connectToDatabase();
     const session = await mongoose.startSession();
     try {
@@ -45,11 +62,14 @@ export async function DELETE() {
         await Notification.deleteMany({ userId: user.id }, { session });
         await AiUsage.deleteMany({ userId: user.id }, { session });
         await StudyProgress.deleteMany({ userId: user.id }, { session });
+        await StudyChat.deleteMany({ userId: user.id }, { session });
         await Session.deleteMany({ userId: user.id }, { session });
         await User.deleteOne({ _id: user.id }, { session });
       });
     } finally { await session.endSession(); }
-    await clearSession().catch(() => undefined);
     return Response.json({ deleted: true });
-  } catch { return Response.json({ error: "Could not delete account." }, { status: 500 }); }
+  } catch (error) {
+    console.error(`[profile-delete] Could not delete account (${error instanceof Error ? error.name : "unknown error"}).`);
+    return Response.json({ error: "Could not delete account. Please contact support if sign-in no longer works." }, { status: 500 });
+  }
 }

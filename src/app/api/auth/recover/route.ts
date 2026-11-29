@@ -22,6 +22,9 @@ export async function POST(request: Request) {
     if (!user) {
       return Response.json({ error: "Username and matric number do not match." }, { status: 400 });
     }
+    if (user.supabaseUserId) {
+      return Response.json({ error: "Use the email password-reset link for this account." }, { status: 400 });
+    }
 
     if (body.verifyOnly === true) return Response.json({ verified: true });
     if (newPassword.length < 8) {

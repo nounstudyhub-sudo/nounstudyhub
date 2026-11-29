@@ -9,7 +9,7 @@ export async function POST(request: Request) {
     const username = safeText(body.username, 40).toLowerCase();
     const password = String(body.password ?? "");
     const user = await User.findOne({ username }).collation({ locale: "en", strength: 2 });
-    if (!user || !user.isActive || !verifyPassword(password, user.passwordHash)) return Response.json({ error: "Invalid username or password." }, { status: 401 });
+    if (!user || !user.isActive || !await verifyPassword(password, user.passwordHash)) return Response.json({ error: "Invalid username or password." }, { status: 401 });
     await createSession(user.id);
     return Response.json({ user: publicUser(user) });
   } catch (error) {

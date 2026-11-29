@@ -2,10 +2,13 @@
 
 import React, { useEffect, useState, useRef } from 'react';
 import Link from 'next/link';
+import { Mail } from 'lucide-react';
+import { normalizeNigerianPhoneDigits } from '@/lib/student-profile';
 
 interface UserProfile {
   id: string;
   username: string;
+  email: string | null;
   matriculationNumber: string;
   phoneNumber: string | null;
   isActive: boolean;
@@ -117,6 +120,36 @@ export default function ProfilePage() {
                     </div>
                   </div>
 
+                  {/* Email Address */}
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      paddingBottom: '12px',
+                      borderBottom: '1px solid #dfe7e1',
+                    }}
+                  >
+                    <div style={{ width: '24px', marginRight: '12px', color: '#999', display: 'flex', alignItems: 'center' }}>
+                      <Mail size={16} strokeWidth={1.8} aria-hidden="true" />
+                    </div>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: '12px', color: '#999' }}>Email address</div>
+                      <div
+                        title={user.email || 'Not linked'}
+                        style={{
+                          overflow: 'hidden',
+                          fontSize: '15px',
+                          fontWeight: 600,
+                          color: '#1c2a2b',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {user.email || 'Not linked'}
+                      </div>
+                    </div>
+                  </div>
+
                   {/* Matriculation Number */}
                   <div
                     style={{
@@ -163,7 +196,7 @@ export default function ProfilePage() {
                   </div>
 
                   {/* Phone Number with Edit */}
-                  <PhoneNumberField initialPhone={user.phoneNumber || ''} />
+                  <PhoneNumberField key={user.phoneNumber || ''} initialPhone={user.phoneNumber || ''} />
                 </div>
               </section>
 
@@ -186,7 +219,7 @@ export default function ProfilePage() {
                       Account status
                     </h3>
                     <p style={{ fontSize: '14px', color: '#666' }}>
-                      You have access to all admin features on NounStudyHub.
+                      Your account is active and ready to use NounStudyHub.
                     </p>
                   </div>
                   <div
@@ -227,25 +260,11 @@ interface PhoneNumberFieldProps {
 }
 
 function PhoneNumberField({ initialPhone }: PhoneNumberFieldProps) {
-  const sanitizeDigits = (phone: string): string => {
-    if (!phone) return '';
-    // Remove country code prefix (+234, 234, or 0), dashes, spaces
-    return phone
-      .replace(/^(\+?234|0)/, '')
-      .replace(/[-\s]/g, '')
-      .replace(/\D/g, '')
-      .slice(0, 10);
-  };
-
-  const [digits, setDigits] = useState<string>(sanitizeDigits(initialPhone));
+  const [digits, setDigits] = useState<string>(() => normalizeNigerianPhoneDigits(initialPhone));
   const [isEditing, setIsEditing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    setDigits(sanitizeDigits(initialPhone));
-  }, [initialPhone]);
 
   const handleToggleEdit = async () => {
     if (!isEditing) {
@@ -257,6 +276,11 @@ function PhoneNumberField({ initialPhone }: PhoneNumberFieldProps) {
         inputRef.current?.select();
       }, 50);
     } else {
+      if (digits && !/^\d{10}$/.test(digits)) {
+        setSaveMessage({ type: 'error', text: 'Enter exactly 10 digits after +234-.' });
+        return;
+      }
+
       // Save
       setIsSaving(true);
       setSaveMessage(null);
@@ -333,7 +357,11 @@ function PhoneNumberField({ initialPhone }: PhoneNumberFieldProps) {
               maxLength={10}
               disabled={!isEditing}
               value={digits}
-              onChange={(e) => setDigits(e.target.value.replace(/\D/g, ''))}
+              onChange={(e) => setDigits(normalizeNigerianPhoneDigits(e.target.value))}
+              onPaste={(e) => {
+                e.preventDefault();
+                setDigits(normalizeNigerianPhoneDigits(e.clipboardData.getData('text')));
+              }}
               placeholder={isEditing ? '9014008284' : ''}
               style={{
                 flex: 1,

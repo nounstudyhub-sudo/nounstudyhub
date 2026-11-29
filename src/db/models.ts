@@ -6,25 +6,46 @@ const commonOptions = { versionKey: false as const };
 export interface UserRecord {
   _id: Types.ObjectId;
   username: string;
-  passwordHash: string;
+  passwordHash: string | null;
+  email?: string;
+  supabaseUserId?: string;
   matriculationNumber: string;
   phoneNumber: string | null;
   role: string;
   isActive: boolean;
+  lastNotifiedRank: number | null;
   createdAt: Date;
+}
+
+interface StudyChatMessageRecord {
+  role: "user" | "assistant";
+  content: string;
+  createdAt: Date;
+}
+
+interface StudyChatRecord {
+  userId: Types.ObjectId;
+  courseCode: string;
+  messages: StudyChatMessageRecord[];
+  updatedAt: Date;
 }
 
 const UserSchema = new Schema<UserRecord>({
   username: { type: String, required: true, trim: true, lowercase: true, minlength: 3, maxlength: 40 },
-  passwordHash: { type: String, required: true },
+  passwordHash: { type: String, default: null },
+  email: { type: String, trim: true, lowercase: true, maxlength: 254, default: undefined },
+  supabaseUserId: { type: String, trim: true, default: undefined },
   matriculationNumber: { type: String, required: true, trim: true, uppercase: true, maxlength: 40 },
   phoneNumber: { type: String, default: null, maxlength: 30 },
   role: { type: String, required: true, default: "student", maxlength: 12 },
   isActive: { type: Boolean, required: true, default: true },
+  lastNotifiedRank: { type: Number, default: null, min: 1 },
   createdAt: { type: Date, required: true, default: Date.now },
 }, commonOptions);
 UserSchema.index({ username: 1 }, { unique: true, collation: { locale: "en", strength: 2 }, name: "users_username_ci_unique" });
 UserSchema.index({ matriculationNumber: 1 }, { unique: true, name: "users_matriculation_unique" });
+UserSchema.index({ email: 1 }, { unique: true, sparse: true, name: "users_email_unique" });
+UserSchema.index({ supabaseUserId: 1 }, { unique: true, sparse: true, name: "users_supabase_id_unique" });
 
 const SessionSchema = new Schema({
   token: { type: String, required: true },
@@ -40,6 +61,8 @@ const CourseSchema = new Schema({
   code: { type: String, required: true, trim: true, uppercase: true, maxlength: 20 },
   title: { type: String, required: true, trim: true, maxlength: 160 },
   description: { type: String, default: "" },
+  materialPdfUrl: { type: String, default: undefined },
+  summaryPdfUrl: { type: String, default: undefined },
   createdAt: { type: Date, required: true, default: Date.now },
 }, commonOptions);
 CourseSchema.index({ code: 1 }, { unique: true, name: "courses_code_unique" });
@@ -142,6 +165,20 @@ const StudyProgressSchema = new Schema({
 }, commonOptions);
 StudyProgressSchema.index({ userId: 1, courseId: 1 }, { unique: true, name: "study_progress_user_course_unique" });
 
+const StudyChatMessageSchema = new Schema({
+  role: { type: String, required: true, enum: ["user", "assistant"] },
+  content: { type: String, required: true, maxlength: 12000 },
+  createdAt: { type: Date, required: true, default: Date.now },
+}, { _id: false });
+
+const StudyChatSchema = new Schema<StudyChatRecord>({
+  userId: { type: objectId, ref: "User", required: true },
+  courseCode: { type: String, required: true, trim: true, uppercase: true, maxlength: 20 },
+  messages: { type: [StudyChatMessageSchema], default: [] },
+  updatedAt: { type: Date, required: true, default: Date.now },
+}, commonOptions);
+StudyChatSchema.index({ userId: 1, courseCode: 1 }, { unique: true, name: "study_chat_user_course_unique" });
+
 const CourseRequestSchema = new Schema({
   userId: { type: objectId, ref: "User", required: true, index: true },
   requestText: { type: String, required: true, maxlength: 120 },
@@ -156,7 +193,20 @@ const FlaggedQuestionSchema = new Schema({
   courseId: { type: objectId, ref: "Course", required: true },
   userId: { type: objectId, ref: "User", required: true },
   reason: { type: String, required: true, maxlength: 160 },
-  status: { type: String, required: true, enum: ["pending", "dismissed", "deleted"], default: "pending" },
+  status: { type: String, required: true, enum: ["pending", "raw_student_flag", "ready_for_approval", "approved", "resolved", "dismissed", "deleted"], default: "raw_student_flag" },
+  origin: { type: String, enum: ["AI_ANALYZED", "RAW_FALLBACK"], default: "RAW_FALLBACK" },
+  aiProvider: { type: String, enum: ["gemini", "openrouter"], default: null },
+  aiProposal: {
+    question: { type: String, default: null },
+    questionType: { type: String, enum: ["MCQ", "FBQ", "TF"], default: null },
+    optionA: { type: String, default: null },
+    optionB: { type: String, default: null },
+    optionC: { type: String, default: null },
+    optionD: { type: String, default: null },
+    correctAnswer: { type: String, default: null },
+    reasoning: { type: String, default: null },
+    pdfCitation: { type: String, default: null },
+  },
   createdAt: { type: Date, required: true, default: Date.now },
 }, commonOptions);
 FlaggedQuestionSchema.index({ questionId: 1, userId: 1 }, { unique: true, name: "flagged_question_user_unique" });
@@ -201,6 +251,7 @@ export const MockAnswer = mongoose.models.MockAnswer || mongoose.model("MockAnsw
 export const Favorite = mongoose.models.Favorite || mongoose.model("Favorite", FavoriteSchema, "favorites");
 export const CourseView = mongoose.models.CourseView || mongoose.model("CourseView", CourseViewSchema, "courseViews");
 export const StudyProgress = mongoose.models.StudyProgress || mongoose.model("StudyProgress", StudyProgressSchema, "studyProgress");
+export const StudyChat = mongoose.models.StudyChat || mongoose.model<StudyChatRecord>("StudyChat", StudyChatSchema, "studyChats");
 export const CourseRequest = mongoose.models.CourseRequest || mongoose.model("CourseRequest", CourseRequestSchema, "courseRequests");
 export const FlaggedQuestion = mongoose.models.FlaggedQuestion || mongoose.model("FlaggedQuestion", FlaggedQuestionSchema, "flaggedQuestions");
 export const Notification = mongoose.models.Notification || mongoose.model("Notification", NotificationSchema, "notifications");

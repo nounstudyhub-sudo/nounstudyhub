@@ -1,0 +1,98 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import "./study-material-actions.css";
+
+export type CourseStudyMaterials = {
+  materialPdfUrl?: string | null;
+  summaryPdfUrl?: string | null;
+};
+
+function openPdf(url: string | null | undefined) {
+  if (!url?.trim()) return;
+  window.open(url, "_blank", "noopener,noreferrer");
+}
+
+export function StudyMaterialActions({ course }: { course: CourseStudyMaterials }) {
+  const documents = [
+    { label: "Course Material", url: course.materialPdfUrl },
+    { label: "Summary", url: course.summaryPdfUrl },
+  ];
+
+  return <div className="student-material-actions" aria-label="Study materials">
+    {documents.map(({ label, url }) => {
+      const available = Boolean(url?.trim());
+      return <button
+        className={`student-material-action ${available ? "available" : "unavailable"}`}
+        type="button"
+        key={label}
+        disabled={!available}
+        title={available ? `Open ${label.toLowerCase()} PDF` : "Study material not uploaded yet."}
+        aria-label={available ? `Open ${label} PDF` : `${label} unavailable. Study material not uploaded yet.`}
+        onClick={() => openPdf(url)}
+      >
+        <span>{label}</span>
+        <strong>{available ? "Download PDF ↗" : "Unavailable"}</strong>
+      </button>;
+    })}
+  </div>;
+}
+
+export function StudentStudyMaterialsPage() {
+  return <div className="landing-page student-materials-library">
+    <nav className="public-nav container">
+      <Link className="brand" href="/"><span className="brand-mark">N</span><span>NounStudyHub</span></Link>
+      <div className="nav-actions"><Link className="button button-secondary" href="/courses">All courses</Link></div>
+    </nav>
+    <main className="container">
+      <StudentStudyMaterialsPanel />
+    </main>
+  </div>;
+}
+
+export function StudentStudyMaterialsPanel() {
+  const [courses, setCourses] = useState<Array<CourseStudyMaterials & { id: string; code: string; title: string }>>([]);
+  const [search, setSearch] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch("/api/courses", { signal: controller.signal })
+      .then(async (response) => {
+        const data = await response.json() as { courses?: typeof courses; error?: string };
+        if (!response.ok) throw new Error(data.error || "Could not load study materials.");
+        if (!Array.isArray(data.courses)) throw new Error("The course list response was invalid.");
+        return data.courses;
+      })
+      .then(setCourses)
+      .catch((cause: unknown) => {
+        if (cause instanceof Error && cause.name === "AbortError") return;
+        setError(cause instanceof Error ? cause.message : "Could not load study materials.");
+      })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, []);
+
+  const filteredCourses = useMemo(() => courses
+    .filter((course) => `${course.code} ${course.title}`.toLowerCase().includes(search.trim().toLowerCase()))
+    .sort((first, second) => first.code.localeCompare(second.code, undefined, { sensitivity: "base" })), [courses, search]);
+
+  return <>
+      <header className="student-materials-header">
+        <div className="eyebrow">STUDENT LIBRARY</div>
+        <h1>Study materials</h1>
+        <p>Open the available course material and summary PDFs.</p>
+      </header>
+      <label className="student-materials-search"><span aria-hidden="true">⌕</span><input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search by course code or title" aria-label="Search courses" /></label>
+      {loading ? <p className="student-materials-message" role="status">Loading study materials…</p>
+        : error ? <p className="student-materials-error" role="alert">{error}</p>
+          : filteredCourses.length ? <div className="student-materials-list">
+            {filteredCourses.map((course) => <article className="student-materials-course" key={course.id}>
+              <div className="student-materials-course-heading"><span className="course-icon course-icon-green">{course.code.slice(0, 1)}</span><div><strong>{course.code}</strong><small>{course.title}</small></div></div>
+              <StudyMaterialActions course={course} />
+            </article>)}
+          </div> : <p className="student-materials-message">{search.trim() ? "No courses match your search." : "No study materials are available yet."}</p>}
+  </>;
+}

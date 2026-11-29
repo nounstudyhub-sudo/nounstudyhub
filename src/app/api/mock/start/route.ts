@@ -135,12 +135,23 @@ export async function POST(request: Request) {
       });
     } finally { await session.endSession(); }
     if (!attemptId) throw new Error("Mock start transaction did not commit.");
-    return Response.json({ attemptId, course: withId(course), questions: selected.map(({ prepared }, index) => ({
-      id: prepared.id,
-      position: index,
-      questionType: prepared.questionType,
-      question: prepared.question,
-      ...(prepared.options ? { options: prepared.options } : {}),
-    })), flaggedQuestionIds: existingFlags.map((flag) => String(flag.questionId)) });
+    const banksById = bank
+      ? new Map([[String(bank._id), bank.year]])
+      : new Map((await QuestionBank.find({
+        _id: { $in: selected.map(({ source }) => source.bankId).filter(Boolean) },
+      }).select("_id year").lean()).map((row) => [String(row._id), row.year]));
+    return Response.json({
+      attemptId,
+      course: withId(course),
+      questions: selected.map(({ source, prepared }, index) => ({
+        id: prepared.id,
+        position: index,
+        questionType: prepared.questionType,
+        question: prepared.question,
+        year: source.bankId ? banksById.get(String(source.bankId)) ?? null : (year ?? null),
+        ...(prepared.options ? { options: prepared.options } : {}),
+      })),
+      flaggedQuestionIds: existingFlags.map((flag) => String(flag.questionId)),
+    });
   } catch { return Response.json({ error: "Could not start mock." }, { status: 500 }); }
 }

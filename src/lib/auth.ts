@@ -1,10 +1,15 @@
 import { cookies } from "next/headers";
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
+import bcrypt from "bcryptjs";
 import { connectToDatabase } from "@/db";
 import { Session, User, idString, type UserRecord } from "@/db/models";
+import { getLegacyCurrentUser } from "@/lib/auth/legacy-session";
+import { createClient as createSupabaseServerClient } from "@/lib/supabase/server";
 
 const SESSION_COOKIE = "nounstudyhub_session";
 const SESSION_DAYS = 30;
+
+export { getLegacyCurrentUser } from "@/lib/auth/legacy-session";
 
 type PublicUser = {
   id: string;
@@ -22,7 +27,16 @@ export function hashPassword(password: string) {
   return `${salt}:${derived}`;
 }
 
-export function verifyPassword(password: string, stored: string) {
+export async function verifyPassword(password: string, stored: string | null) {
+  if (!stored) return false;
+  if (/^\$2[aby]\$(0[4-9]|[12]\d|3[01])\$[./A-Za-z0-9]{53}$/.test(stored)) {
+    try {
+      return await bcrypt.compare(password, stored);
+    } catch {
+      return false;
+    }
+  }
+  if (!/^[0-9a-f]{32}:[0-9a-f]{128}$/i.test(stored)) return false;
   const [salt, key] = stored.split(":");
   if (!salt || !key) return false;
   const derived = scryptSync(password, salt, 64);
@@ -48,34 +62,55 @@ export async function createSession(userId: string) {
   const expiresAt = new Date(Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000);
   await Session.create({ token, userId, expiresAt });
   const cookieStore = await cookies();
-  // `secure` is intentionally omitted so the session survives sandboxed previews
-  // that terminate TLS at a proxy and forward plain HTTP to the app.
+  // Keep the cookie usable behind TLS-terminating proxies that forward HTTP internally.
   cookieStore.set(SESSION_COOKIE, token, {
     httpOnly: true,
     sameSite: "lax",
     path: "/",
+    maxAge: SESSION_DAYS * 24 * 60 * 60,
     expires: expiresAt,
   });
 }
 
 export async function clearSession() {
-  await connectToDatabase();
   const cookieStore = await cookies();
   const token = cookieStore.get(SESSION_COOKIE)?.value;
-  if (token) await Session.deleteOne({ token });
+  if (token) {
+    await connectToDatabase();
+    await Session.deleteOne({ token });
+  }
   cookieStore.delete(SESSION_COOKIE);
+
+  if (process.env.NEXT_PUBLIC_SUPABASE_URL && (
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+  )) {
+    const supabase = await createSupabaseServerClient();
+    const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+    if (sessionError) throw sessionError;
+    if (sessionData.session) {
+      const { error } = await supabase.auth.signOut();
+      if (error) throw error;
+    }
+  }
 }
 
 export async function getCurrentUser() {
-  await connectToDatabase();
-  const cookieStore = await cookies();
-  const token = cookieStore.get(SESSION_COOKIE)?.value;
-  if (!token) return null;
-  const session = await Session.findOne({ token, expiresAt: { $gt: new Date() } }).lean();
-  if (!session) return null;
-  const user = await User.findById(session.userId).lean();
-  if (!user || !user.isActive) return null;
-  return { ...user, id: idString(user._id) };
+  const hasSupabaseConfiguration = process.env.NEXT_PUBLIC_SUPABASE_URL && (
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+  );
+  if (hasSupabaseConfiguration) {
+    const supabase = await createSupabaseServerClient();
+    const { data, error } = await supabase.auth.getUser();
+    if (error && error.name !== "AuthSessionMissingError") throw error;
+    if (data.user) {
+      await connectToDatabase();
+      const user = await User.findOne({ supabaseUserId: data.user.id }).lean();
+      if (user?.isActive) return { ...user, id: idString(user._id) };
+      return null;
+    }
+  }
+
+  return getLegacyCurrentUser();
 }
 
 export async function requireUser() {
@@ -84,11 +119,7 @@ export async function requireUser() {
   return user;
 }
 
-export async function requireAdmin() {
-  const user = await requireUser();
-  if (user.role !== "admin") throw new Error("FORBIDDEN");
-  return user;
-}
+export { requireAdmin } from "@/lib/auth/requireAdmin";
 
 export function safeText(value: unknown, max = 200) {
   return String(value ?? "").trim().slice(0, max);

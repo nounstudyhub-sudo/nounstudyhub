@@ -1,8 +1,12 @@
 'use client';
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import { StudyMaterialActions, type CourseStudyMaterials } from "./study-material-actions";
+import { normalizeStudyMarkdown } from "@/lib/markdown-headings";
 
-type Course = { id: string; code: string; title: string; description: string; questionCount: number };
+type Course = CourseStudyMaterials & { id: string; code: string; title: string; description: string; questionCount: number };
 type Attempt = { attempt: { id: string; type?: "PAST_QUESTION" | "AI_PRACTICE"; totalQuestions: number; correctAnswers: number; unanswered: number; percentage: number; startedAt: string; timeUsed: number }; course: Course };
 type DashboardData = {
   attempts: Attempt[];
@@ -96,7 +100,19 @@ type CourseContent = {
   modules: { id: string; title: string; units: { id: string; title: string; content: string }[] }[];
 };
 
-export function StudentCourseContent({ course, onMock, onBack }: { course: Course; onMock: (year?: number, availableQuestions?: number) => void; onBack: () => void }) {
+export function StudentCourseContent({
+  course,
+  initialUnit = null,
+  onInitialUnitOpened,
+  onMock,
+  onBack,
+}: {
+  course: Course;
+  initialUnit?: { courseId: string; moduleId: string; unitId: string } | null;
+  onInitialUnitOpened?: () => void;
+  onMock: (year?: number, availableQuestions?: number) => void;
+  onBack: () => void;
+}) {
   const [data, setData] = useState<CourseContent | null>(null);
   const [moduleId, setModuleId] = useState<string | null>(null);
   const [unitId, setUnitId] = useState<string | null>(null);
@@ -112,13 +128,28 @@ export function StudentCourseContent({ course, onMock, onBack }: { course: Cours
   const activeModule = data?.modules.find((module) => module.id === moduleId) ?? null;
   const activeUnit = activeModule?.units.find((unit) => unit.id === unitId) ?? null;
 
-  async function track(nextModuleId?: string, nextUnitId?: string) {
+  const track = useCallback(async (nextModuleId?: string, nextUnitId?: string) => {
     await fetch("/api/study-progress", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ courseId: course.id, moduleId: nextModuleId, unitId: nextUnitId }),
     }).catch(() => undefined);
-  }
+  }, [course.id]);
+
+  useEffect(() => {
+    if (!data || !initialUnit || initialUnit.courseId !== course.id) return;
+    const targetModule = data.modules.find((module) => module.id === initialUnit.moduleId);
+    const targetUnit = targetModule?.units.find((unit) => unit.id === initialUnit.unitId);
+    const timer = window.setTimeout(() => {
+      if (targetModule && targetUnit) {
+        setModuleId(targetModule.id);
+        setUnitId(targetUnit.id);
+        void track(targetModule.id, targetUnit.id);
+      }
+      onInitialUnitOpened?.();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [course.id, data, initialUnit, onInitialUnitOpened, track]);
 
   return <div className="course-content-page student-course-page">
     <button className="back-link" onClick={() => activeUnit ? setUnitId(null) : activeModule ? setModuleId(null) : onBack()}>← {activeUnit ? "Back to units" : activeModule ? "Back to modules" : "Back to courses"}</button>
@@ -136,6 +167,7 @@ export function StudentCourseContent({ course, onMock, onBack }: { course: Cours
       </div>
     </header>
     {error && <p className="form-error" role="alert">{error}</p>}
+    <StudyMaterialActions course={data?.course ?? course} />
     <div className={`course-detail-grid ${activeModule ? "student-course-detail-active" : ""}`}>
       <main className="detail-main">
         <section className="course-content-section">
@@ -163,7 +195,7 @@ export function StudentCourseContent({ course, onMock, onBack }: { course: Cours
             </button>)}
             {!activeModule.units.length && <div className="empty-state"><h3>No units available</h3><p>Study units will appear here when they are added.</p></div>}
           </div>}
-          {activeUnit && <article className="database-unit-content"><div className="eyebrow">{activeModule?.title}</div><h2>{activeUnit.title}</h2><div>{activeUnit.content}</div></article>}
+          {activeUnit && <article className="database-unit-content"><div className="eyebrow">{activeModule?.title}</div><h2>{activeUnit.title}</h2><div className="database-unit-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]}>{normalizeStudyMarkdown(activeUnit.content)}</ReactMarkdown></div></article>}
         </section>
         {!activeModule && !activeUnit && <div className="detail-action-band">
           <div><span className="eyebrow">READY TO TEST YOURSELF?</span><h3>Put your learning into practice.</h3></div>
@@ -454,7 +486,7 @@ export function NotificationCenter({ notifications, onSelect, variant, unreadCou
   const unreadCount = unreadCountOverride ?? notifications.filter((notification) => !notification.readAt && !notification.read).length;
   return <div className={`notification-center ${variant}`}>
     <button className="notification-center-trigger" aria-label={unreadCount ? `Notifications, ${unreadCount} unread` : "Notifications"} aria-expanded={open} onClick={() => setOpen((value) => !value)}>
-      <NotificationBellIcon/>{unreadCount > 0 && <b>{unreadCount > 99 ? "99+" : unreadCount}</b>}
+      <NotificationBellIcon/>{unreadCount > 0 && <><i className="notification-center-unread-dot" aria-hidden="true"/><b>{unreadCount > 99 ? "99+" : unreadCount}</b></>}
     </button>
     {open && <section className="notification-center-panel" aria-label="Notifications">
       <header><div><strong>Notifications</strong><small>{unreadCount ? `${unreadCount} unread` : "All caught up"}</small></div><button aria-label="Close notifications" onClick={() => setOpen(false)}>×</button></header>
