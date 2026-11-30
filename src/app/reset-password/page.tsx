@@ -1,48 +1,41 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import AuthPageFrame from "../auth/auth-page-frame";
 import PasswordInput from "../auth/password-input";
-import { createClient } from "@/lib/supabase/client";
+import { normalizeMatriculationNumber } from "@/lib/student-profile";
 
-type Mode = "request" | "sent" | "update";
+type RecoveryMode = "verify" | "update";
 
 export default function ResetPasswordPage() {
-  const [mode, setMode] = useState<Mode>("request");
-  const [email, setEmail] = useState("");
+  const [mode, setMode] = useState<RecoveryMode>("verify");
+  const [username, setUsername] = useState("");
+  const [matriculationNumber, setMatriculationNumber] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
-    const supabase = createClient();
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
-      if (event === "PASSWORD_RECOVERY") setMode("update");
-    });
-    if (new URLSearchParams(window.location.search).get("recovery") === "1") {
-      supabase.auth.getSession().then(({ data }) => {
-        if (data.session) setMode("update");
-        else setError("This reset link has expired. Request a new one.");
-      });
-    }
-    return () => subscription.unsubscribe();
-  }, []);
-
-  async function requestReset(event: FormEvent<HTMLFormElement>) {
+  async function verifyAccount(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
     setBusy(true);
     try {
-      const supabase = createClient();
-      const { error: requestError } = await supabase.auth.resetPasswordForEmail(email.trim(), {
-        redirectTo: `${window.location.origin}/auth/callback?next=%2Freset-password`,
+      const response = await fetch("/api/auth/recover", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: username.trim().toLowerCase(),
+          matriculationNumber: normalizeMatriculationNumber(matriculationNumber),
+          verifyOnly: true,
+        }),
       });
-      if (requestError) throw requestError;
-      setMode("sent");
-    } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : "Could not send a reset link.");
+      const result = await response.json().catch(() => ({})) as { error?: string };
+      if (!response.ok) throw new Error(result.error || "Those account details could not be verified.");
+      setMode("update");
+    } catch (verificationError) {
+      setError(verificationError instanceof Error ? verificationError.message : "Could not verify the account.");
     } finally {
       setBusy(false);
     }
@@ -51,16 +44,29 @@ export default function ResetPasswordPage() {
   async function updatePassword(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
-    if (password.length < 8) return setError("Password must be at least 8 characters.");
-    if (password !== confirmPassword) return setError("Passwords do not match.");
+    if (password.length < 8) {
+      setError("New password must be at least 8 characters.");
+      return;
+    }
+    if (password !== confirmPassword) {
+      setError("Passwords do not match.");
+      return;
+    }
     setBusy(true);
     try {
-      const supabase = createClient();
-      const { error: updateError } = await supabase.auth.updateUser({ password });
-      if (updateError) throw updateError;
-      const { error: signoutError } = await supabase.auth.signOut();
-      if (signoutError) throw signoutError;
-      window.location.assign("/auth/login?reset=success");
+      const response = await fetch("/api/auth/recover", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: username.trim().toLowerCase(),
+          matriculationNumber: normalizeMatriculationNumber(matriculationNumber),
+          newPassword: password,
+          confirmPassword,
+        }),
+      });
+      const result = await response.json().catch(() => ({})) as { error?: string };
+      if (!response.ok) throw new Error(result.error || "Could not update your password.");
+      window.location.assign("/dashboard");
     } catch (updateError) {
       setError(updateError instanceof Error ? updateError.message : "Could not update your password.");
       setBusy(false);
@@ -69,28 +75,26 @@ export default function ResetPasswordPage() {
 
   return <AuthPageFrame
     kicker="ACCOUNT RECOVERY"
-    title={mode === "request" ? "Reset your password." : mode === "sent" ? "Check your inbox." : "Choose a new password."}
-    subtitle={mode === "request"
-      ? "Enter your registered email address and we’ll send you a password reset link."
-      : mode === "sent"
-        ? `If ${email} is registered, a reset link is on its way. Open it in the same browser.`
-        : "Choose a password with at least 8 characters."}
+    title={mode === "verify" ? "Reset your password." : "Choose a new password."}
+    subtitle={mode === "verify"
+      ? "Confirm your username and matriculation number to reset your existing account password."
+      : "Choose a password with at least 8 characters."}
   >
-    {mode === "request" && <form className="auth-form" onSubmit={(event) => void requestReset(event)}>
-      <label>Email address<input type="email" autoComplete="email" required value={email} onChange={(event) => setEmail(event.target.value)} placeholder="example@gmail.com" /></label>
-      {error && <p className="form-error" role="alert">{error}</p>}
-      <button className="button full-button" type="submit" disabled={busy}>{busy ? "Sending link…" : "Send reset link"}</button>
-    </form>}
-    {mode === "sent" && <div className="auth-form">
-      <p className="form-success" role="status">If that account exists, you will receive an email with a secure reset link.</p>
-      <button className="button button-secondary full-button" type="button" onClick={() => setMode("request")}>Use a different email</button>
-    </div>}
-    {mode === "update" && <form className="auth-form" onSubmit={(event) => void updatePassword(event)}>
-      <label>New password<PasswordInput autoComplete="new-password" required minLength={8} value={password} onChange={(event) => setPassword(event.target.value)} /></label>
-      <label>Confirm new password<PasswordInput autoComplete="new-password" required minLength={8} value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} /></label>
-      {error && <p className="form-error" role="alert">{error}</p>}
-      <button className="button full-button" type="submit" disabled={busy}>{busy ? "Updating password…" : "Update password"}</button>
-    </form>}
+    {mode === "verify" ? (
+      <form className="auth-form" onSubmit={(event) => void verifyAccount(event)}>
+        <label>Username<input autoComplete="username" required value={username} onChange={(event) => setUsername(event.target.value)} /></label>
+        <label>Matriculation number<input required value={matriculationNumber} onChange={(event) => setMatriculationNumber(event.target.value)} placeholder="e.g. NOU123456789" /></label>
+        {error && <p className="form-error" role="alert">{error}</p>}
+        <button className="button full-button" type="submit" disabled={busy}>{busy ? "Verifying…" : "Continue"}</button>
+      </form>
+    ) : (
+      <form className="auth-form" onSubmit={(event) => void updatePassword(event)}>
+        <label>New password<PasswordInput autoComplete="new-password" required minLength={8} value={password} onChange={(event) => setPassword(event.target.value)} /></label>
+        <label>Confirm new password<PasswordInput autoComplete="new-password" required minLength={8} value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} /></label>
+        {error && <p className="form-error" role="alert">{error}</p>}
+        <button className="button full-button" type="submit" disabled={busy}>{busy ? "Updating…" : "Update password"}</button>
+      </form>
+    )}
     <div className="auth-switch"><p><Link href="/login">← Back to log in</Link></p></div>
   </AuthPageFrame>;
 }

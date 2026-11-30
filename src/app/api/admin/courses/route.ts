@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 import { connectToDatabase } from "@/db";
 import { AdminImport, Course, CourseView, Favorite, MockAnswer, MockAttempt, Module, Question, QuestionBank, Summary, objectIdOrNull, withId } from "@/db/models";
 import { requireAdmin, safeText } from "@/lib/auth";
+import { AdminAuthorizationError } from "@/lib/auth/requireAdmin";
 
 export async function GET() {
   try {
@@ -29,7 +30,13 @@ export async function GET() {
       questionCount: questionCountByCourse.get(String(row._id)) ?? 0,
     })) });
   }
-  catch { return Response.json({ error: "Admin access required." }, { status: 401 }); }
+  catch (error) {
+    if (error instanceof AdminAuthorizationError) {
+      return Response.json({ error: "Admin access required." }, { status: error.status });
+    }
+    console.error(`[admin-courses] Could not load courses: ${error instanceof Error ? error.name : "unknown error"}`);
+    return Response.json({ error: "Could not load courses." }, { status: 503 });
+  }
 }
 
 export async function POST(request: Request) {

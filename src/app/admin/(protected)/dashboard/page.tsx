@@ -16,15 +16,23 @@ type AdminCourse = { id: string; code: string; title: string; description: strin
 type AdminRequest = { request: { id: string; requestText: string; status: string; createdAt: string; userId: string }; user: { username: string } };
 type AdminUser = { username: string; email: string | null; matriculationNumber: string; phoneNumber: string | null; createdAt: string; isActive: boolean };
 type AdminLeaderboardRow = { username: string; average: number; attempts: number };
-type AdminSectionData = { users?: AdminUser[]; leaderboard?: AdminLeaderboardRow[]; requests?: AdminRequest[] };
+type AdminSectionData = { users?: AdminUser[]; leaderboard?: AdminLeaderboardRow[]; requests?: AdminRequest[]; warnings?: string[] };
 const adminNav = [{ key: "overview", label: "Dashboard", icon: "▦" }, { key: "users", label: "Users", icon: "◯" }, { key: "leaderboard", label: "Leaderboard", icon: "↗" }, { key: "courses", label: "Courses", icon: "▤" }, { key: "summaries", label: "Summaries", icon: "✦" }, { key: "questions", label: "Questions", icon: "≡" }, { key: "study-materials", label: "Study materials", icon: "▣" }, { key: "flagged-questions", label: "Flagged Questions", icon: "⚑" }, { key: "requests", label: "Requested Courses", icon: "＋" }];
 async function adminFetch(url: string, options?: RequestInit) {
-  const response = await fetch(url, { ...options, headers: { "Content-Type": "application/json", ...(options?.headers ?? {}) } });
-  if (response.status === 401) throw new Error("UNAUTHORIZED");
-  if (response.status === 403) throw new Error("FORBIDDEN");
+  const response = await fetch(url, {
+    ...options,
+    credentials: "include",
+    cache: "no-store",
+    headers: { "Content-Type": "application/json", ...(options?.headers ?? {}) },
+  });
   const contentType = response.headers.get("content-type") || "";
   if (!contentType.includes("application/json")) throw new Error("The server returned an unexpected response. Please try again.");
   const data = await response.json();
+  if (!response.ok) {
+    console.error(`[admin-api] ${url} returned ${response.status}: ${data.error || "Request failed."}`);
+  }
+  if (response.status === 401) throw new Error("UNAUTHORIZED");
+  if (response.status === 403) throw new Error("FORBIDDEN");
   return { ok: response.ok, status: response.status, data };
 }
 
@@ -47,11 +55,13 @@ export default function AdminDashboardPage({ initialSection = "overview", studyM
   const [recentUsers, setRecentUsers] = useState<{ username: string; matriculationNumber: string; createdAt: string }[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadNotificationCount, setUnreadNotificationCount] = useState(0);
-  const [toast, setToast] = useState("");
+  const [toast, setToast] = useState<{ message: string; type: "error" | "success" } | null>(null);
   const [courseForm, setCourseForm] = useState({ code: "", title: "", description: "" });
   const [importForm, setImportForm] = useState({ courseId: "", year: "2026", csv: "" });
   const [importErrors, setImportErrors] = useState<string[]>([]);
   const [users, setUsers] = useState<AdminUser[]>([]);
+  const [usersLoading, setUsersLoading] = useState(initialSection === "users");
+  const [usersLoadError, setUsersLoadError] = useState("");
   const [userSearch, setUserSearch] = useState("");
   const [leaderboard, setLeaderboard] = useState<AdminLeaderboardRow[]>([]);
 
@@ -60,9 +70,14 @@ export default function AdminDashboardPage({ initialSection = "overview", studyM
       router.replace("/admin/login");
       return;
     }
-    setToast(error instanceof Error ? error.message : fallback);
-    window.setTimeout(() => setToast(""), 3200);
+    setToast({ message: error instanceof Error ? error.message : fallback, type: "error" });
+    window.setTimeout(() => setToast(null), 3200);
   }, [router]);
+  const changeSection = (nextSection: string) => {
+    setUsersLoading(nextSection === "users");
+    if (nextSection === "users") setUsersLoadError("");
+    setSection(nextSection);
+  };
   const load = useCallback(async () => {
     const res = await adminFetch("/api/admin/dashboard");
     if (!res.ok) throw new Error(res.data.error || "Could not load dashboard data.");
@@ -130,7 +145,12 @@ export default function AdminDashboardPage({ initialSection = "overview", studyM
       adminFetch(url)
         .then((res) => {
           if (!res.ok) throw new Error(res.data.error || fallback);
-          if (active) onSuccess(res.data);
+          if (active) {
+            onSuccess(res.data);
+            if (res.data.warnings?.length) {
+              handleRequestError(new Error(res.data.warnings.join(" ")), fallback);
+            }
+          }
         })
         .catch((error) => {
           if (active) handleRequestError(error, fallback);
@@ -138,7 +158,24 @@ export default function AdminDashboardPage({ initialSection = "overview", studyM
     };
 
     if (adminProfile.role === "super_admin" && section === "users") {
-      loadSection("/api/admin/users", (data) => setUsers(data.users || []), "Could not load users.");
+      adminFetch("/api/admin/users")
+        .then((res) => {
+          if (!res.ok) throw new Error(res.data.error || "Could not load student accounts.");
+          if (active) {
+            setUsers(Array.isArray(res.data.users) ? res.data.users : []);
+            setUsersLoadError("");
+          }
+        })
+        .catch((error) => {
+          if (active) {
+            setUsers([]);
+            setUsersLoadError(error instanceof Error ? error.message : "Could not load student accounts.");
+            handleRequestError(error, "Could not load student accounts.");
+          }
+        })
+        .finally(() => {
+          if (active) setUsersLoading(false);
+        });
     }
     if (adminProfile.role === "super_admin" && section === "leaderboard") {
       loadSection("/api/admin/leaderboard", (data) => setLeaderboard(data.leaderboard || []), "Could not load leaderboard.");
@@ -154,8 +191,8 @@ export default function AdminDashboardPage({ initialSection = "overview", studyM
     setStats((current) => current.flaggedPending === pendingCount ? current : { ...current, flaggedPending: pendingCount });
   }, []);
   const notify = useCallback((message: string) => {
-    setToast(message);
-    window.setTimeout(() => setToast(""), 3200);
+    setToast({ message, type: "success" });
+    window.setTimeout(() => setToast(null), 3200);
   }, []);
   async function createCourse() {
     try {
@@ -215,14 +252,14 @@ export default function AdminDashboardPage({ initialSection = "overview", studyM
     <aside className={`admin-sidebar ${sidebarOpen ? "open" : ""}`}>
       <div className="admin-brand"><span className="brand-mark">N</span><div><strong>NounStudyHub</strong><small>Admin console</small></div><button className="admin-sidebar-close" onClick={() => setSidebarOpen(false)} aria-label="Close menu">×</button></div>
       <div className="admin-side-label">WORKSPACE</div>
-      {visibleAdminNav.map((item) => <button key={item.key} className={section === item.key || (section === "study-material-detail" && item.key === "study-materials") ? "active" : ""} onClick={() => { setSection(item.key); setSidebarOpen(false); const paths: Record<string, string> = { overview: "/admin/dashboard", courses: "/admin/courses", summaries: "/admin/summaries", questions: "/admin/questions", "study-materials": "/admin/study-materials", "flagged-questions": "/admin/flagged-questions", requests: "/admin/requested-courses" }; if (paths[item.key]) router.push(paths[item.key]); }}><span>{item.key === "study-materials" ? <BookOpen size={16} aria-hidden="true"/> : item.icon}</span>{item.label}{item.key === "requests" && stats.pending > 0 && <b>{stats.pending}</b>}{item.key === "flagged-questions" && stats.flaggedPending > 0 && <b>{stats.flaggedPending}</b>}</button>)}
+      {visibleAdminNav.map((item) => <button key={item.key} className={section === item.key || (section === "study-material-detail" && item.key === "study-materials") ? "active" : ""} onClick={() => { changeSection(item.key); setSidebarOpen(false); const paths: Record<string, string> = { overview: "/admin/dashboard", users: "/admin/users", courses: "/admin/courses", summaries: "/admin/summaries", questions: "/admin/questions", "study-materials": "/admin/study-materials", "flagged-questions": "/admin/flagged-questions", requests: "/admin/requested-courses" }; if (paths[item.key]) router.push(paths[item.key]); }}><span>{item.key === "study-materials" ? <BookOpen size={16} aria-hidden="true"/> : item.icon}</span>{item.label}{item.key === "requests" && stats.pending > 0 && <b>{stats.pending}</b>}{item.key === "flagged-questions" && stats.flaggedPending > 0 && <b>{stats.flaggedPending}</b>}</button>)}
       <div className="admin-sidebar-bottom"><button onClick={() => notify("Settings are coming soon.")}><span>⚙</span>Settings</button><button onClick={logout}><span>↗</span>Log out</button></div>
     </aside>
     <main className="admin-main">
       <header className="admin-header"><button className="admin-menu-button" onClick={() => setSidebarOpen(true)} aria-label="Open menu">☰</button><div><span className="admin-breadcrumb">ADMIN / {pageTitle.toUpperCase()}</span><h1>{pageTitle}</h1></div><div className="admin-header-actions"><NotificationCenter variant="admin" notifications={notifications} unreadCountOverride={unreadNotificationCount} onSelect={(notification) => void selectNotification(notification)}/><span className="admin-user-label">{adminLabel}</span><button className="admin-exit-button" aria-label="Log out" title="Log out" onClick={logout}><ExitIcon/></button></div></header>
-      {toast && <div className="admin-toast">✓ {toast}</div>}
+      {toast && <div className={`admin-toast ${toast.type === "error" ? "admin-toast-error" : ""}`} role={toast.type === "error" ? "alert" : "status"}><span aria-hidden="true">{toast.type === "error" ? "!" : "✓"}</span> {toast.message}</div>}
       <div className="admin-content">
-        {section === "overview" && <Overview stats={stats} recentUsers={recentUsers} requests={requests} setSection={setSection} adminLabel={adminLabel} canViewUsers={adminProfile.role === "super_admin"}/>}
+        {section === "overview" && <Overview stats={stats} recentUsers={recentUsers} requests={requests} setSection={changeSection} adminLabel={adminLabel} canViewUsers={adminProfile.role === "super_admin"}/>}
         {section === "courses" && <AdminContentManager section="courses" notify={notify}/>}
         {section === "summaries" && <AdminContentManager section="summaries" notify={notify}/>}
         {section === "questions" && <AdminContentManager section="questions" notify={notify}/>}
@@ -231,7 +268,7 @@ export default function AdminDashboardPage({ initialSection = "overview", studyM
         {section === "flagged-questions" && <FlaggedQuestionManager onCountsChange={updateFlaggedCounts}/>}
         {section === "banks" && <><BanksSection courses={courses} form={importForm} setForm={setImportForm} onImport={importCsv} prompt={csvPrompt}/>{importErrors.length > 0 && <div className="admin-import-errors" role="alert"><strong>Import needs attention:</strong><ul>{importErrors.map((message, index) => <li key={`${index}-${message}`}>{message}</li>)}</ul></div>}</>}
         {section === "modules" && <ModulesSection courses={courses} onModules={(id) => router.push(`/admin/modules/${id}`)}/>}
-        {section === "users" && <UsersSection users={users} query={userSearch} setQuery={setUserSearch}/>}
+        {section === "users" && <UsersSection users={users} query={userSearch} setQuery={setUserSearch} loading={usersLoading} error={usersLoadError}/>}
         {section === "requests" && <RequestsSection requests={requests} onUpdate={updateRequest}/>}
         {section === "leaderboard" && <AdminLeaderboard rows={leaderboard} onRequestError={handleRequestError}/>}
       </div>
@@ -255,17 +292,17 @@ function Overview({ stats, recentUsers, requests, setSection, adminLabel, canVie
 function CoursesSection({ courses, form, setForm, onCreate, onModules }: { courses: AdminCourse[]; form: { code: string; title: string; description: string }; setForm: (v: { code: string; title: string; description: string }) => void; onCreate: () => void; onModules: (id: string) => void }) { return <><div className="admin-section-intro"><div><h2>Course library</h2><p>Add course-first learning spaces that students can discover instantly.</p></div><button onClick={onCreate}>Create course <span>→</span></button></div><div className="admin-create-form"><div><label>Course code<input value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} placeholder="ECO231"/></label><label>Course title<input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="Micro Economic Theory I"/></label><label>Description<input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="Short course description"/></label></div></div><div className="admin-course-table"><div className="admin-table-head"><span>Course</span><span>Questions</span><span>Content</span><span>Actions</span></div>{courses.map((course) => <div className="admin-table-row" key={course.id}><div><span className="admin-course-mark">{course.code[0]}</span><span><strong>{course.code}</strong><small>{course.title}</small></span></div><span>{course.questionCount}</span><span><span className="admin-content-pill">4 modules</span></span><div><button onClick={() => onModules(course.id)}>Manage modules</button><button>View</button></div></div>)}</div></>; }
 function BanksSection({ courses, form, setForm, onImport, prompt }: { courses: AdminCourse[]; form: { courseId: string; year: string; csv: string }; setForm: (v: { courseId: string; year: string; csv: string }) => void; onImport: () => void; prompt: string }) { const [copied, setCopied] = useState(false); return <><div className="admin-section-intro"><div><h2>Question banks</h2><p>Import valid CSV question sets, year by year. Existing years append safely.</p></div><button onClick={() => document.getElementById("csv-import")?.scrollIntoView()}>+ Add questions</button></div><div className="bank-cards">{courses.map((course) => <div className="bank-card" key={course.id}><span className="admin-course-mark">{course.code[0]}</span><div><strong>{course.code}</strong><small>{course.title}</small></div><b>{course.questionCount} questions</b><span className="bank-years">2023 · 2024 · 2025 · 2026</span></div>)}</div><div id="csv-import" className="import-layout"><div className="admin-panel import-panel"><div className="admin-panel-head"><div><h3>Import CSV questions</h3><p>Validate first, then append to an existing or new year.</p></div><span className="step-badge">01 / 02</span></div><label>Course<select value={form.courseId} onChange={(e) => setForm({ ...form, courseId: e.target.value })}><option value="">Select a course</option>{courses.map((course) => <option key={course.id} value={course.id}>{course.code} · {course.title}</option>)}</select></label><label>Question-bank year<input type="number" value={form.year} onChange={(e) => setForm({ ...form, year: e.target.value })}/></label><label>CSV content<textarea value={form.csv} onChange={(e) => setForm({ ...form, csv: e.target.value })} rows={8} placeholder="question,questionType,optionA,optionB,optionC,optionD,correctAnswer,explanation&#10;…"/></label><button className="admin-primary-button" onClick={onImport}>Validate & import questions <span>→</span></button></div><div className="admin-panel prompt-panel"><div className="admin-panel-head"><div><h3>PDF → CSV prompt</h3><p>Copy this into your preferred AI tool.</p></div><span>AI helper</span></div><pre>{prompt}</pre><button onClick={() => { navigator.clipboard?.writeText(prompt); setCopied(true); setTimeout(() => setCopied(false), 2000); }}>{copied ? "✓ Copied" : "Copy AI prompt"}</button></div></div></>; }
 function ModulesSection({ courses, onModules }: { courses: AdminCourse[]; onModules: (id: string) => void }) { return <><div className="admin-section-intro"><div><h2>Manage modules</h2><p>Open a dedicated course workspace to write summaries and organise modules.</p></div></div><div className="module-admin-cards">{courses.map((course) => <div key={course.id} className="module-admin-card"><span className="admin-course-mark">{course.code[0]}</span><div><strong>{course.code}</strong><small>{course.title}</small></div><span className="module-count">4 modules</span><button onClick={() => onModules(course.id)}>Open workspace →</button></div>)}</div></>; }
-function UsersSection({ users, query, setQuery }: { users: { username: string; email: string | null; matriculationNumber: string; phoneNumber: string | null; createdAt: string; isActive: boolean }[]; query: string; setQuery: (v: string) => void }) {
+function UsersSection({ users, query, setQuery, loading, error }: { users: { username: string; email: string | null; matriculationNumber: string; phoneNumber: string | null; createdAt: string; isActive: boolean }[]; query: string; setQuery: (v: string) => void; loading: boolean; error: string }) {
   const [focused, setFocused] = useState(false);
   const normalized = query.trim().toLowerCase();
   const filteredUsers = users.filter((user) => `${user.username} ${user.email ?? ""} ${user.matriculationNumber} ${user.phoneNumber ?? ""}`.toLowerCase().includes(normalized));
   return <>
     <div className="admin-section-intro"><div><h2>Students</h2><p>Search, review and understand your student community.</p></div>
       <div className="admin-user-search-wrap"><label className="admin-search">⌕<input value={query} onFocus={() => setFocused(true)} onChange={(event) => { setQuery(event.target.value); setFocused(true); }} onKeyDown={(event) => { if (event.key === "Escape") setFocused(false); }} placeholder="Search username, email, matric number, or phone" aria-label="Search students" role="combobox" aria-autocomplete="list" aria-expanded={focused && Boolean(normalized)} aria-controls="admin-user-suggestions"/></label>
-        {focused && normalized && <div id="admin-user-suggestions" className="admin-user-suggestions" role="listbox">{filteredUsers.slice(0, 8).map((user) => <button type="button" role="option" aria-selected={false} key={user.username} onMouseDown={(event) => event.preventDefault()} onClick={() => { setQuery(user.username); setFocused(false); }}><strong>{user.username}</strong><span>{user.matriculationNumber}</span></button>)}{!filteredUsers.length && <div className="admin-user-no-results">No results found</div>}</div>}
+        {focused && normalized && <div id="admin-user-suggestions" className="admin-user-suggestions" role="listbox">{filteredUsers.slice(0, 8).map((user) => <button type="button" role="option" aria-selected={false} key={user.username} onMouseDown={(event) => event.preventDefault()} onClick={() => { setQuery(user.username); setFocused(false); }}><strong>{user.username}</strong><span>{user.matriculationNumber}</span></button>)}{!loading && !error && !filteredUsers.length && <div className="admin-user-no-results">No results found</div>}</div>}
       </div>
     </div>
-    <div className="admin-panel admin-user-table"><div className="admin-table-head"><span>Student</span><span>Email</span><span>Matriculation</span><span>Phone</span><span>Joined</span><span>Status</span></div>{filteredUsers.map((user) => <div className="admin-table-row" key={user.username}><div><span className="admin-mini-avatar">{user.username[0]}</span><span><strong>{user.username}</strong><small>Student</small></span></div><span className="admin-user-email">{user.email || "No email linked"}</span><span>{user.matriculationNumber}</span><span>{user.phoneNumber || "—"}</span><span>{new Date(user.createdAt).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })}</span><span className="admin-status approved">{user.isActive ? "Active" : "Suspended"}</span></div>)}{!filteredUsers.length && <div className="admin-empty">No results found</div>}</div>
+    <div className="admin-panel admin-user-table"><div className="admin-table-head"><span>Student</span><span>Email</span><span>Matriculation</span><span>Phone</span><span>Joined</span><span>Status</span></div>{loading ? <div className="admin-empty" role="status">Loading student accounts…</div> : error ? <div className="admin-empty" role="alert">{error}</div> : filteredUsers.map((user) => <div className="admin-table-row" key={user.username}><div><span className="admin-mini-avatar">{user.username[0]}</span><span><strong>{user.username}</strong><small>Student</small></span></div><span className="admin-user-email">{user.email || "No email linked"}</span><span>{user.matriculationNumber}</span><span>{user.phoneNumber || "—"}</span><span>{new Date(user.createdAt).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })}</span><span className="admin-status approved">{user.isActive ? "Active" : "Suspended"}</span></div>)}{!loading && !error && !filteredUsers.length && <div className="admin-empty">{users.length ? "No results found" : "No student accounts found."}</div>}</div>
   </>;
 }
 function RequestsSection({ requests, onUpdate }: { requests: AdminRequest[]; onUpdate: (id: string, status: string) => Promise<void> }) {

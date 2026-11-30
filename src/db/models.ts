@@ -8,7 +8,9 @@ export interface UserRecord {
   username: string;
   passwordHash: string | null;
   email?: string;
+  emailVerified?: boolean;
   supabaseUserId?: string;
+  authProviders?: string[];
   matriculationNumber: string;
   phoneNumber: string | null;
   role: string;
@@ -34,7 +36,9 @@ const UserSchema = new Schema<UserRecord>({
   username: { type: String, required: true, trim: true, lowercase: true, minlength: 3, maxlength: 40 },
   passwordHash: { type: String, default: null },
   email: { type: String, trim: true, lowercase: true, maxlength: 254, default: undefined },
+  emailVerified: { type: Boolean, default: false },
   supabaseUserId: { type: String, trim: true, default: undefined },
+  authProviders: { type: [String], default: [] },
   matriculationNumber: { type: String, required: true, trim: true, uppercase: true, maxlength: 40 },
   phoneNumber: { type: String, default: null, maxlength: 30 },
   role: { type: String, required: true, default: "student", maxlength: 12 },

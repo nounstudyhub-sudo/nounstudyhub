@@ -5,25 +5,27 @@ import Link from "next/link";
 import "./study-material-actions.css";
 
 export type CourseStudyMaterials = {
+  id?: string;
   materialPdfUrl?: string | null;
   summaryPdfUrl?: string | null;
 };
 
-function openPdf(url: string | null | undefined) {
-  if (!url?.trim()) return;
-  window.open(url, "_blank", "noopener,noreferrer");
+function openPdf(courseId: string | undefined, type: "material" | "summary") {
+  if (!courseId) return;
+  const params = new URLSearchParams({ courseId, type });
+  window.open(`/api/study-materials/download?${params.toString()}`, "_blank", "noopener,noreferrer");
 }
 
 export function StudyMaterialActions({ course, variant }: { course: CourseStudyMaterials; variant?: "course-card" }) {
   const isCourseCard = variant === "course-card";
   const documents = [
-    { label: "Course Material", url: course.materialPdfUrl },
-    { label: "Summary", url: course.summaryPdfUrl },
+    { label: "Course Material", url: course.materialPdfUrl, type: "material" as const },
+    { label: "Summary", url: course.summaryPdfUrl, type: "summary" as const },
   ];
 
   return <div className={`student-material-actions${isCourseCard ? " course-card-material-actions" : ""}`} aria-label="Study materials">
-    {documents.map(({ label, url }) => {
-      const available = Boolean(url?.trim());
+    {documents.map(({ label, url, type }) => {
+      const available = Boolean(url?.trim() && course.id);
       return <button
         className={`student-material-action ${available ? "available" : "unavailable"}${isCourseCard && label === "Summary" ? " course-card-summary" : ""}`}
         type="button"
@@ -31,12 +33,12 @@ export function StudyMaterialActions({ course, variant }: { course: CourseStudyM
         disabled={!available}
         title={available ? `Open ${label.toLowerCase()} PDF` : "Study material not uploaded yet."}
         aria-label={available ? `Open ${label} PDF` : `${label} unavailable. Study material not uploaded yet.`}
-        onClick={() => openPdf(url)}
+        onClick={() => openPdf(course.id, type)}
       >
         {isCourseCard ? (
           <>
             <span className="student-material-action-label">
-              <span aria-hidden="true">↓</span>
+              {available && <span aria-hidden="true">↓</span>}
               <span>{label === "Course Material" ? "Course material" : label}</span>
             </span>
             {!available && <small>Unavailable</small>}

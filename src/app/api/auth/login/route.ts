@@ -1,19 +1,21 @@
-import { connectToDatabase } from "@/db";
-import { User } from "@/db/models";
-import { createSession, publicUser, safeText, verifyPassword } from "@/lib/auth";
+import { authenticateUser, publicUser, safeText } from "@/lib/auth";
 
 export async function POST(request: Request) {
   try {
-    const body = await request.json();
-    await connectToDatabase();
-    const username = safeText(body.username, 40).toLowerCase();
+    const body = await request.json() as Record<string, unknown>;
+    const identifier = safeText(body.identifier ?? body.username, 254).trim();
     const password = String(body.password ?? "");
-    const user = await User.findOne({ username }).collation({ locale: "en", strength: 2 });
-    if (!user || !user.isActive || !await verifyPassword(password, user.passwordHash)) return Response.json({ error: "Invalid username or password." }, { status: 401 });
-    await createSession(user.id);
-    return Response.json({ user: publicUser(user) });
+    if (!identifier || !password || password.length > 1024) {
+      return Response.json({ error: "Enter your username or email and password." }, { status: 400 });
+    }
+    const user = await authenticateUser(identifier, password);
+    if (!user) return Response.json({ error: "Invalid username or password." }, { status: 401 });
+    return Response.json({
+      user: publicUser(user),
+      requiresEmail: !user.emailVerified,
+    }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
-    console.error(`[auth-login] Error during sign-in: ${error instanceof Error ? error.message : "unknown"}`);
+    console.error("[auth-login] Error during MongoDB sign-in:", error);
     return Response.json({ error: "Could not sign in. Please check your credentials and try again." }, { status: 500 });
   }
 }

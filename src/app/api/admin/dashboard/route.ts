@@ -1,6 +1,7 @@
 import { connectToDatabase } from "@/db";
 import { AdminImport, Course, CourseRequest, FlaggedQuestion, MockAttempt, Question, User, idString, withId } from "@/db/models";
 import { requireAdmin } from "@/lib/auth";
+import { AdminAuthorizationError } from "@/lib/auth/requireAdmin";
 
 export async function GET() {
   try {
@@ -28,5 +29,11 @@ export async function GET() {
       return { request: { ...withId(row), userId: idString(user._id) }, user: withId(user) };
     });
     return Response.json({ stats: { users: userCount, courses: courseCount, questions: questionCount, attempts: attemptCount, pending: pendingCount, flaggedPending: pendingFlagCount }, recentUsers, imports, requests });
-  } catch (error) { return Response.json({ error: error instanceof Error && error.message === "FORBIDDEN" ? "Admin access required." : "Please log in." }, { status: 401 }); }
+  } catch (error) {
+    if (error instanceof AdminAuthorizationError) {
+      return Response.json({ error: "Admin access required." }, { status: error.status });
+    }
+    console.error(`[admin-dashboard] Could not load dashboard data: ${error instanceof Error ? error.name : "unknown error"}`);
+    return Response.json({ error: "Could not load dashboard data." }, { status: 503 });
+  }
 }

@@ -1,44 +1,39 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
-import { getLegacyCurrentUser } from "@/lib/auth";
-import { createSupabaseAdminClient } from "@/lib/supabase/admin";
-import { syncSupabaseStudent } from "@/lib/supabase-auth";
+import { connectToDatabase } from "@/db";
+import { User } from "@/db/models";
+import { createSession, getCurrentUser } from "@/lib/auth";
+import {
+  PENDING_IDENTITY_COOKIE,
+  createPendingIdentityToken,
+  pendingIdentityCookieOptions,
+  verifyPendingIdentityToken,
+} from "@/lib/auth/pending-identity";
 import { getPublicOrigin } from "@/lib/public-origin";
 
 export async function GET(request: NextRequest) {
   const url = new URL(request.url);
   const origin = getPublicOrigin(request);
   const code = url.searchParams.get("code");
-  const isPasswordRecovery = url.searchParams.get("next") === "/reset-password";
-
+  const next = url.searchParams.get("next");
   let supabaseResponse = NextResponse.next({ request });
-  const redirectWithCookies = (destination: URL) => {
-    const response = NextResponse.redirect(destination);
+
+  const redirectWithCookies = (path: string) => {
+    const response = NextResponse.redirect(new URL(path, origin));
     supabaseResponse.cookies.getAll().forEach((cookie) => response.cookies.set(cookie));
     return response;
   };
-  const unavailableResponse = (message = "We couldn't complete sign-in. Please try again.") => {
-    const response = new NextResponse(message, { status: 503 });
-    supabaseResponse.cookies.getAll().forEach((cookie) => response.cookies.set(cookie));
-    return response;
-  };
-  const errorRedirect = (message: string) => {
-    const destination = new URL("/login", origin);
-    destination.searchParams.set("error", "oauth_callback_failed");
-    destination.searchParams.set("message", message);
-    return redirectWithCookies(destination);
-  };
+  const errorRedirect = () => redirectWithCookies("/login?error=google");
 
-  if (!code) {
-    return new NextResponse("The sign-in link is missing its authorization code.", { status: 400 });
-  }
+  if (!code) return errorRedirect();
 
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim()
+    || process.env.SUPABASE_URL?.trim();
   const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim()
     || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
   if (!supabaseUrl || !supabaseKey) {
-    console.error("[auth-callback] Supabase server configuration is missing.");
-    return unavailableResponse("Sign-in is temporarily unavailable. Please try again later.");
+    console.error("[auth-callback] Supabase identity verification configuration is missing.");
+    return errorRedirect();
   }
 
   try {
@@ -49,93 +44,173 @@ export async function GET(request: NextRequest) {
         },
         setAll(cookiesToSet) {
           cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value));
+          supabaseResponse = NextResponse.next({ request });
           cookiesToSet.forEach(({ name, value, options }) => {
             supabaseResponse.cookies.set(name, value, options);
           });
         },
       },
     });
+    const clearSupabaseIdentitySession = async () => {
+      const { error: signOutError } = await supabase.auth.signOut({ scope: "local" });
+      if (signOutError) console.error("[auth-callback] Could not clear the local Supabase identity session:", signOutError);
+    };
 
-    let exchangeData;
-    try {
-      const { data, error } = await supabase.auth.exchangeCodeForSession(code);
-      if (error) {
-        console.error(`[auth-callback] Code exchange failed (${error.name}).`);
-        return errorRedirect("We couldn't complete sign-in. Please try again.");
+    const { data, error } = await supabase.auth.exchangeCodeForSession(code);
+    if (error || !data.user) {
+      console.error("[auth-callback] Supabase authorization-code exchange failed:", error);
+      return errorRedirect();
+    }
+
+    const authUser = data.user;
+    const email = authUser.email?.trim().toLowerCase();
+    if (!email || !authUser.email_confirmed_at) {
+      console.error("[auth-callback] Provider returned an identity without a verified email.", {
+        userId: authUser.id,
+        hasEmail: Boolean(email),
+        emailVerified: Boolean(authUser.email_confirmed_at),
+      });
+      return errorRedirect();
+    }
+
+    if (next === "/reset-password") {
+      return redirectWithCookies("/reset-password?recovery=1");
+    }
+
+    await connectToDatabase();
+
+    if (next === "email-link") {
+      const pending = verifyPendingIdentityToken(
+        request.cookies.get(PENDING_IDENTITY_COOKIE)?.value,
+      );
+      const currentUser = await getCurrentUser();
+      if (
+        pending?.kind !== "email-link"
+        || pending.email !== email
+        || !currentUser
+        || currentUser.id !== pending.mongoUserId
+      ) {
+        console.error("[auth-callback] Verified email-link identity did not match its signed pending request.");
+        return errorRedirect();
       }
-      exchangeData = data;
-    } catch (error) {
-      console.error(`[auth-callback] Code exchange threw (${error instanceof Error ? error.name : "unknown error"}).`);
-      return errorRedirect("We couldn't complete sign-in. Please try again.");
-    }
 
-    if (isPasswordRecovery) {
-      return redirectWithCookies(new URL("/reset-password?recovery=1", origin));
-    }
-
-    const authUser = exchangeData.user;
-    if (!authUser) {
-      console.error("[auth-callback] Code exchange completed without returning a user.");
-      return unavailableResponse("We couldn't verify your sign-in. Please try again.");
-    }
-
-    const admin = createSupabaseAdminClient();
-    const { data: existingProfile, error: profileError } = await admin
-      .from("profiles")
-      .select("username, matric_number, phone, role")
-      .eq("id", authUser.id)
-      .maybeSingle();
-    if (profileError) {
-      console.error(`[auth-callback] Could not load the Supabase profile (${profileError.code}).`);
-      return unavailableResponse("We couldn't load your account profile. Please try again.");
-    }
-
-    let profile = existingProfile;
-    if (!profile) {
-      const { data: starterProfile, error: starterProfileError } = await admin
-        .from("profiles")
-        .upsert({
-          id: authUser.id,
-          email: authUser.email ?? null,
-        }, { onConflict: "id" })
-        .select("username, matric_number, phone, role")
-        .maybeSingle();
-      if (starterProfileError || !starterProfile) {
-        console.error(`[auth-callback] Could not create a starter profile (${starterProfileError?.code ?? "missing profile"}).`);
-        return unavailableResponse("We couldn't load your account profile. Please try again.");
+      const emailOwner = await User.findOne({ email }).collation({ locale: "en", strength: 2 }).select("_id").lean();
+      const identityOwner = await User.findOne({ supabaseUserId: authUser.id }).select("_id").lean();
+      if (
+        (emailOwner && emailOwner._id.toString() !== pending.mongoUserId)
+        || (identityOwner && identityOwner._id.toString() !== pending.mongoUserId)
+      ) {
+        console.error("[auth-callback] Verified email is already linked to another Mongo user.", {
+          userId: pending.mongoUserId,
+        });
+        return redirectWithCookies("/login?error=email-in-use");
       }
-      profile = starterProfile;
-    }
 
-    const isAdmin = profile.role === "super_admin" || profile.role === "content_admin";
-    if (isAdmin) {
-      const legacyUser = await getLegacyCurrentUser();
-      const result = await syncSupabaseStudent(authUser, profile, legacyUser);
-      if (result.status === "conflict") {
-        console.warn("[auth-callback] Admin profile could not be linked to an unambiguous MongoDB user.");
+      if (currentUser.supabaseUserId && currentUser.supabaseUserId !== authUser.id) {
+        console.error("[auth-callback] Email-link verification returned a different Supabase identity.", {
+          mongoUserId: pending.mongoUserId,
+        });
+        return redirectWithCookies("/login?error=email-in-use");
       }
-      return redirectWithCookies(new URL("/admin/dashboard", origin));
-    }
 
-    if (!profile.username?.trim() || !profile.matric_number?.trim()) {
-      return redirectWithCookies(new URL("/onboarding", origin));
-    }
-
-    const legacyUser = await getLegacyCurrentUser();
-    const result = await syncSupabaseStudent(authUser, profile, legacyUser);
-    if (result.status === "incomplete") {
-      return redirectWithCookies(new URL("/onboarding", origin));
-    }
-    if (result.status === "conflict") {
-      const { error: signoutError } = await supabase.auth.signOut();
-      if (signoutError) {
-        console.error(`[auth-callback] Could not clear an unlinked Supabase session (${signoutError.name}).`);
+      const linkResult = await User.updateOne(
+        {
+          _id: pending.mongoUserId,
+          $or: [
+            { supabaseUserId: { $exists: false } },
+            { supabaseUserId: null },
+            { supabaseUserId: "" },
+            { supabaseUserId: authUser.id },
+          ],
+        },
+        {
+          $set: { email, emailVerified: true, supabaseUserId: authUser.id },
+          $addToSet: {
+            authProviders: {
+              $each: currentUser.passwordHash ? ["email", "password"] : ["email"],
+            },
+          },
+        },
+      );
+      if (linkResult.matchedCount !== 1) {
+        console.error("[auth-callback] Mongo user changed before email verification completed.", {
+          mongoUserId: pending.mongoUserId,
+        });
+        return redirectWithCookies("/login?error=email-in-use");
       }
-      return redirectWithCookies(new URL("/auth/signup?error=account-conflict", origin));
+      await clearSupabaseIdentitySession();
+      const response = redirectWithCookies("/dashboard");
+      response.cookies.set(PENDING_IDENTITY_COOKIE, "", {
+        ...pendingIdentityCookieOptions(),
+        maxAge: 0,
+      });
+      return response;
     }
-    return redirectWithCookies(new URL("/dashboard", origin));
+
+    const isGoogleIdentity = authUser.identities?.some((identity) => identity.provider === "google")
+      || authUser.app_metadata?.provider === "google";
+    if (!isGoogleIdentity) {
+      console.error("[auth-callback] Callback identity was not provided by Google.", {
+        userId: authUser.id,
+        provider: authUser.app_metadata?.provider,
+      });
+      return errorRedirect();
+    }
+
+    const emailOwner = await User.findOne({ email }).collation({ locale: "en", strength: 2 });
+    let user = await User.findOne({ supabaseUserId: authUser.id });
+    if (
+      (user && (!user.isActive || user.role !== "student"))
+      || (emailOwner && (!emailOwner.isActive || emailOwner.role !== "student"))
+    ) {
+      console.error("[auth-callback] Refusing Google login for an inactive or non-student Mongo user.", {
+        mongoUserId: (user || emailOwner)?._id.toString(),
+      });
+      return errorRedirect();
+    }
+    if (user && emailOwner && emailOwner._id.toString() !== user._id.toString()) {
+      console.error("[auth-callback] Google identity email belongs to a different Mongo user.", {
+        supabaseUserId: authUser.id,
+      });
+      return redirectWithCookies("/login?error=email-in-use");
+    }
+
+    if (!user && emailOwner) {
+      if (emailOwner.supabaseUserId && emailOwner.supabaseUserId !== authUser.id) {
+        console.error("[auth-callback] Verified email is linked to a different Supabase identity.", {
+          mongoUserId: emailOwner._id.toString(),
+        });
+        return redirectWithCookies("/login?error=email-in-use");
+      }
+      user = emailOwner;
+    }
+
+    if (user) {
+      user.email = email;
+      user.emailVerified = true;
+      user.supabaseUserId = authUser.id;
+      user.authProviders = [...new Set([
+        ...(user.authProviders ?? []),
+        ...(user.passwordHash ? ["password"] : []),
+        "google",
+      ])];
+      await user.save();
+      await createSession(user._id.toString());
+      await clearSupabaseIdentitySession();
+      return redirectWithCookies("/dashboard");
+    }
+
+    const pendingToken = createPendingIdentityToken({
+      kind: "google",
+      email,
+      supabaseUserId: authUser.id,
+    });
+    await clearSupabaseIdentitySession();
+    const response = redirectWithCookies("/onboarding");
+    response.cookies.set(PENDING_IDENTITY_COOKIE, pendingToken, pendingIdentityCookieOptions());
+    return response;
   } catch (error) {
-    console.error(`[auth-callback] Could not complete sign-in (${error instanceof Error ? error.name : "unknown error"}).`);
-    return unavailableResponse();
+    console.error("[auth-callback] Mongo identity linking failed:", error);
+    return errorRedirect();
   }
 }

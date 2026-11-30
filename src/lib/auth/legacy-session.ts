@@ -1,12 +1,13 @@
 import { cookies } from "next/headers";
 import { connectToDatabase } from "@/db";
 import { Session, User, idString } from "@/db/models";
+import { APP_SESSION_COOKIE } from "@/lib/auth/constants";
 
-const SESSION_COOKIE = "nounstudyhub_session";
+export { APP_SESSION_COOKIE } from "@/lib/auth/constants";
 
 export async function getLegacyCurrentUser() {
   const cookieStore = await cookies();
-  const token = cookieStore.get(SESSION_COOKIE)?.value;
+  const token = cookieStore.get(APP_SESSION_COOKIE)?.value;
   if (!token) return null;
 
   await connectToDatabase();

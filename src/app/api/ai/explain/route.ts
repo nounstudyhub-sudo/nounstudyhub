@@ -3,6 +3,7 @@ import { MockAnswer, MockAttempt, Module, Summary, objectIdOrNull } from "@/db/m
 import { requireUser } from "@/lib/auth";
 import { aiErrorResponse, aiText, generateAiResponse } from "@/lib/ai";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { createSignedCoursePdfUrl } from "@/lib/course-storage";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -134,13 +135,11 @@ async function loadCourseMaterials(course: {
   const pdfSources = [
     { kind: "material" as const, label: "Course PDF" as const, url: course.materialPdfUrl },
     { kind: "summary" as const, label: "Summary PDF" as const, url: course.summaryPdfUrl },
-  ].flatMap(({ kind, label, url }) => {
-    const trustedUrl = trustedCoursePdfUrl(url, courseId, kind);
-    return trustedUrl ? [{ label, url: trustedUrl }] : [];
-  });
+  ].flatMap(({ kind, label, url }) => trustedCoursePdfUrl(url, courseId, kind) ? [{ kind, label }] : []);
   const pdfTexts = await Promise.all(pdfSources.map(async (source) => {
     try {
-      const text = await extractPdfText(source.url);
+      const signedUrl = await createSignedCoursePdfUrl(courseId, source.kind);
+      const text = await extractPdfText(signedUrl.toString());
       return text ? `${source.label}:\n${text}` : "";
     } catch (error) {
       console.warn(`[ai:explain] Could not extract ${source.label} for course ${aiText(course.code, 20)} (${error instanceof Error ? error.name : "unknown error"}).`);

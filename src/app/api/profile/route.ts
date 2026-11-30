@@ -3,22 +3,11 @@ import { connectToDatabase } from "@/db";
 import { AiUsage, CourseRequest, CourseView, Favorite, MockAnswer, MockAttempt, Notification, Session, StudyChat, StudyProgress, User } from "@/db/models";
 import { clearSession, requireUser, publicUser, safeText } from "@/lib/auth";
 import { deleteSupabaseAuthUser } from "@/lib/supabase-auth";
-import { createClient as createSupabaseServerClient } from "@/lib/supabase/server";
 
 export async function GET() {
   try {
     const user = await requireUser();
-    let email = user.email?.trim() || null;
-    if (user.supabaseUserId) {
-      const supabase = await createSupabaseServerClient();
-      const { data, error } = await supabase.auth.getUser();
-      if (error && error.name !== "AuthSessionMissingError") throw error;
-      const authUser = data.user;
-      if (authUser && authUser.id === user.supabaseUserId) {
-        email = authUser.email?.trim() || email;
-      }
-    }
-    return Response.json({ user: { ...publicUser(user), email } });
+    return Response.json({ user: publicUser(user) });
   } catch {
     return Response.json({ error: "Please log in." }, { status: 401 });
   }

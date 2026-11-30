@@ -1,174 +1,146 @@
+import { NextResponse } from "next/server";
 import { connectToDatabase } from "@/db";
-import { idString, User } from "@/db/models";
-import { getLegacyCurrentUser } from "@/lib/auth";
+import { User } from "@/db/models";
+import { createSession, safeText, verifyPassword } from "@/lib/auth";
+import { getPendingIdentity, PENDING_IDENTITY_COOKIE, pendingIdentityCookieOptions } from "@/lib/auth/pending-identity";
 import { normalizeMatriculationNumber, normalizeNigerianPhoneDigits } from "@/lib/student-profile";
-import { createClient } from "@/lib/supabase/server";
-import { syncSupabaseStudent } from "@/lib/supabase-auth";
 
-function profileConflictResponse(message: string) {
-  const detail = message.toLowerCase();
-  if (detail.includes("matriculation") || detail.includes("matric_number")) {
-    return Response.json({ error: "That matriculation number is already registered." }, { status: 409 });
+export async function GET() {
+  const identity = await getPendingIdentity();
+  if (!identity || identity.kind !== "google") {
+    return Response.json({ error: "Start Google sign-in to complete account setup." }, { status: 401 });
   }
-  if (detail.includes("username")) {
-    return Response.json({ error: "That username is already registered." }, { status: 409 });
-  }
-  return Response.json({ error: "That username or matriculation number is already registered." }, { status: 409 });
+  return Response.json({ email: identity.email }, { headers: { "Cache-Control": "no-store" } });
 }
 
 export async function POST(request: Request) {
   try {
-    let payload: unknown;
-    try {
-      payload = await request.json();
-    } catch {
-      return Response.json({ error: "Invalid request body." }, { status: 400 });
+    const identity = await getPendingIdentity();
+    if (!identity || identity.kind !== "google") {
+      return Response.json({ error: "Your Google sign-in expired. Please sign in again." }, { status: 401 });
     }
 
-    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
-      return Response.json({ error: "Invalid profile details." }, { status: 400 });
-    }
-
-    const form = payload as Record<string, unknown>;
-    const username = typeof form.username === "string" ? form.username.trim().toLowerCase() : "";
-    const rawMatricNumber = typeof form.matriculationNumber === "string" ? form.matriculationNumber.trim() : "";
-    const matricNumber = normalizeMatriculationNumber(rawMatricNumber);
-    const rawPhone = typeof form.phoneNumber === "string" ? form.phoneNumber.trim() : "";
-    const phoneDigits = normalizeNigerianPhoneDigits(rawPhone);
-    const rawPhoneDigits = rawPhone.replace(/\D/g, "");
-    const phoneDigitsWithoutCountryCode = rawPhoneDigits.startsWith("234") ? rawPhoneDigits.slice(3) : rawPhoneDigits;
-    const phoneDigitsWithoutTrunkZero = phoneDigitsWithoutCountryCode.startsWith("0")
-      ? phoneDigitsWithoutCountryCode.slice(1)
-      : phoneDigitsWithoutCountryCode;
+    const body = await request.json() as Record<string, unknown>;
+    const username = safeText(body.username, 40).trim().toLowerCase();
+    const matriculationNumber = normalizeMatriculationNumber(
+      safeText(body.matriculationNumber, 40).trim(),
+    );
+    const phoneInput = safeText(body.phoneNumber, 32).trim();
+    const phoneDigits = normalizeNigerianPhoneDigits(phoneInput);
+    const rawPhoneDigits = phoneInput.replace(/\D/g, "");
+    const withoutCountryCode = rawPhoneDigits.startsWith("234") ? rawPhoneDigits.slice(3) : rawPhoneDigits;
+    const withoutTrunkZero = withoutCountryCode.startsWith("0") ? withoutCountryCode.slice(1) : withoutCountryCode;
 
     if (!/^[a-z0-9_]{3,40}$/.test(username)) {
       return Response.json({ error: "Use 3–40 letters, numbers, or underscores for your username." }, { status: 400 });
     }
-    if (!matricNumber) {
+    if (!matriculationNumber) {
       return Response.json({ error: "Enter a valid NOUN matriculation number." }, { status: 400 });
     }
-    if (rawPhone && !/^[+\d\s()-]+$/.test(rawPhone)) {
-      return Response.json({ error: "Enter a valid Nigerian phone number." }, { status: 400 });
-    }
-    if (rawPhone && (phoneDigits.length !== 10 || phoneDigitsWithoutTrunkZero.length !== 10)) {
+    if (phoneInput && (phoneDigits.length !== 10 || withoutTrunkZero.length !== 10)) {
       return Response.json({ error: "Enter exactly 10 phone digits after +234-." }, { status: 400 });
     }
 
-    const supabase = await createClient();
-    const { data: authData, error: authError } = await supabase.auth.getUser();
-    if (authError || !authData.user) {
-      return Response.json({ error: "Please sign in with Google to complete setup." }, { status: 401 });
-    }
-    const authUser = authData.user;
-    const email = authUser.email?.trim().toLowerCase();
-    if (!email) {
-      return Response.json({ error: "Your Google account must have an email address to complete setup." }, { status: 400 });
-    }
-
-    const { data: currentProfile, error: currentProfileError } = await supabase
-      .from("profiles")
-      .select("role")
-      .eq("id", authUser.id)
-      .maybeSingle();
-    if (currentProfileError) {
-      console.error(`[onboarding] Could not load the current profile (${currentProfileError.code}).`);
-      return Response.json({ error: "Could not verify your profile. Please try again." }, { status: 503 });
-    }
-    if (currentProfile?.role === "super_admin" || currentProfile?.role === "content_admin") {
-      return Response.json({ profileComplete: true, redirectTo: "/admin/dashboard" });
-    }
-
     await connectToDatabase();
-    const [legacyUser, linkedUser, usernameUser, matricUser] = await Promise.all([
-      getLegacyCurrentUser(),
-      User.findOne({ supabaseUserId: authUser.id }).lean(),
-      User.findOne({ username }).collation({ locale: "en", strength: 2 }).lean(),
-      User.findOne({ matriculationNumber: matricNumber }).collation({ locale: "en", strength: 2 }).lean(),
+    const email = identity.email.toLowerCase();
+    const [existingByIdentity, emailOwner, existingByMatric] = await Promise.all([
+      User.findOne({ supabaseUserId: identity.supabaseUserId }),
+      User.findOne({ email }).collation({ locale: "en", strength: 2 }),
+      User.findOne({ matriculationNumber }).collation({ locale: "en", strength: 2 }),
     ]);
-    const currentMongoUser = linkedUser || legacyUser;
-    const matchesCurrentMongoUser = (candidate: typeof usernameUser) => Boolean(
-      candidate
-      && currentMongoUser
-      && idString(candidate._id) === idString(currentMongoUser._id)
-      && candidate.isActive
-      && candidate.username.toLowerCase() === username
-      && normalizeMatriculationNumber(candidate.matriculationNumber) === matricNumber
-      && (!candidate.supabaseUserId || candidate.supabaseUserId === authUser.id),
-    );
 
-    const claimCandidate = usernameUser || matricUser;
-    const claimableLegacy = Boolean(
-      claimCandidate
-      && (!usernameUser || !matricUser || idString(usernameUser._id) === idString(matricUser._id))
-      && claimCandidate.isActive
-      && !claimCandidate.supabaseUserId
-      && (!usernameUser || usernameUser.username.trim().toLowerCase() === username)
-      && (!matricUser || normalizeMatriculationNumber(matricUser.matriculationNumber) === matricNumber)
-      && !matchesCurrentMongoUser(claimCandidate),
-    );
-    if (claimableLegacy) {
-      return Response.json({
-        claimRequired: true,
-        error: "This username/matric number belongs to an existing NounStudyHub account. Enter your old password to link your study history.",
-      }, { status: 409 });
+    if (
+      existingByIdentity
+      && existingByMatric
+      && existingByIdentity._id.toString() !== existingByMatric._id.toString()
+    ) {
+      return Response.json({ error: "That matriculation number is already registered to another account." }, { status: 409 });
     }
 
-    if (usernameUser && !matchesCurrentMongoUser(usernameUser)) {
-      return Response.json({ error: "That username is already registered." }, { status: 409 });
-    }
-    if (matricUser && !matchesCurrentMongoUser(matricUser)) {
-      return Response.json({ error: "That matriculation number is already registered." }, { status: 409 });
+    const emailOwnerId = emailOwner?._id.toString();
+    const identityUserId = existingByIdentity?._id.toString();
+    const matricUserId = existingByMatric?._id.toString();
+    if (emailOwnerId && emailOwnerId !== identityUserId && emailOwnerId !== matricUserId) {
+      return Response.json({ error: "That verified email is already linked to another student account." }, { status: 409 });
     }
 
-    const { error: uniquenessError } = await supabase.rpc("validate_student_profile_unique", {
-      p_username: username,
-      p_matric_number: matricNumber,
+    let user = existingByIdentity;
+    if (!user && existingByMatric) {
+      if (!existingByMatric.isActive || existingByMatric.role !== "student") {
+        return Response.json({ error: "That account is not available for student sign-in." }, { status: 403 });
+      }
+      if (existingByMatric.supabaseUserId && existingByMatric.supabaseUserId !== identity.supabaseUserId) {
+        return Response.json({ error: "That matriculation number is already linked to another account." }, { status: 409 });
+      }
+      const legacyPassword = typeof body.legacyPassword === "string" ? body.legacyPassword : "";
+      if (!legacyPassword) {
+        return Response.json({
+          claimRequired: true,
+          error: "That matriculation number belongs to an existing account. Enter its password to link your Google email and keep your study history.",
+        }, { status: 409 });
+      }
+      if (!existingByMatric.passwordHash || !await verifyPassword(legacyPassword, existingByMatric.passwordHash)) {
+        return Response.json({ error: "The existing account password is incorrect." }, { status: 401 });
+      }
+      user = existingByMatric;
+      user.email = email;
+      user.emailVerified = true;
+      user.supabaseUserId = identity.supabaseUserId;
+      user.authProviders = [...new Set([
+        ...(user.authProviders ?? []),
+        ...(user.passwordHash ? ["password"] : []),
+        "google",
+      ])];
+      if (phoneDigits) user.phoneNumber = `+234-${phoneDigits}`;
+      await user.save();
+    } else if (!user) {
+      const existingUsername = await User.findOne({ username })
+        .collation({ locale: "en", strength: 2 })
+        .select("_id")
+        .lean();
+      if (existingUsername) {
+        return Response.json({ error: "That username is already registered." }, { status: 409 });
+      }
+      user = await User.create({
+        username,
+        passwordHash: null,
+        email,
+        emailVerified: true,
+        supabaseUserId: identity.supabaseUserId,
+        authProviders: ["google"],
+        matriculationNumber,
+        phoneNumber: phoneDigits ? `+234-${phoneDigits}` : null,
+      });
+    } else {
+      user.email = email;
+      user.emailVerified = true;
+      user.authProviders = [...new Set([...(user.authProviders ?? []), "google"])];
+      if (phoneDigits && !user.phoneNumber) user.phoneNumber = `+234-${phoneDigits}`;
+      await user.save();
+    }
+
+    await createSession(user._id.toString());
+    const response = NextResponse.json({ profileComplete: true, redirectTo: "/dashboard" }, {
+      headers: { "Cache-Control": "no-store" },
     });
-    if (uniquenessError) {
-      if (uniquenessError.code === "23505") return profileConflictResponse(uniquenessError.message);
-      console.error(`[onboarding] Could not validate profile uniqueness (${uniquenessError.code}).`);
-      return Response.json({ error: "Could not verify those details. Please try again." }, { status: 503 });
-    }
-
-    const phone = phoneDigits ? `+234-${phoneDigits}` : null;
-    const syncResult = await syncSupabaseStudent(authUser, {
-      username,
-      matric_number: matricNumber,
-      phone,
-    }, legacyUser);
-    if (syncResult.status !== "linked") {
-      return Response.json({
-        error: syncResult.status === "conflict"
-          ? "Those details are already linked to another student account."
-          : "Complete all required profile fields before continuing.",
-      }, { status: 409 });
-    }
-
-    const linkedRecord = await User.findOneAndUpdate(
-      { _id: syncResult.user._id, supabaseUserId: authUser.id },
-      { $set: { username, email, matriculationNumber: matricNumber, phoneNumber: phone } },
-      { new: true, runValidators: true },
-    ).lean();
-    if (!linkedRecord) {
-      return Response.json({ error: "Could not sync your student account. Please try again." }, { status: 503 });
-    }
-
-    const { error: saveProfileError } = await supabase.rpc("complete_student_profile", {
-      p_username: username,
-      p_matric_number: matricNumber,
-      p_phone: phone,
+    response.cookies.set(PENDING_IDENTITY_COOKIE, "", {
+      ...pendingIdentityCookieOptions(),
+      maxAge: 0,
     });
-    if (saveProfileError) {
-      if (saveProfileError.code === "23505") return profileConflictResponse(saveProfileError.message);
-      console.error(`[onboarding] Could not save the Supabase profile (${saveProfileError.code}).`);
-      return Response.json({ error: "Could not save your profile. Please try again." }, { status: 503 });
-    }
-
-    return Response.json({ profileComplete: true, redirectTo: "/dashboard" });
+    return response;
   } catch (error) {
-    console.error(`[onboarding] Could not complete profile setup (${error instanceof Error ? error.name : "unknown error"}).`);
-    if (typeof error === "object" && error !== null && "code" in error && error.code === 11000) {
-      return Response.json({ error: "That email is already linked to another student account." }, { status: 409 });
+    console.error("[onboarding] Could not complete Mongo account setup:", error);
+    const databaseError = error as { code?: number; keyPattern?: Record<string, unknown> };
+    if (databaseError.code === 11000) {
+      if (databaseError.keyPattern?.username) {
+        return Response.json({ error: "That username is already registered." }, { status: 409 });
+      }
+      if (databaseError.keyPattern?.matriculationNumber) {
+        return Response.json({ error: "That matriculation number is already registered." }, { status: 409 });
+      }
+      if (databaseError.keyPattern?.email) {
+        return Response.json({ error: "That email is already linked to another student account." }, { status: 409 });
+      }
     }
     return Response.json({ error: "Could not complete setup. Please try again." }, { status: 503 });
   }

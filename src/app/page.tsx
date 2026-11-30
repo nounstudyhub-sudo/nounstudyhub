@@ -24,7 +24,6 @@ import {
 } from "lucide-react";
 import type { RankMilestoneType } from "@/lib/leaderboard-rank";
 import SiteFooter from "./site-footer";
-import { createClient as createSupabaseClient } from "@/lib/supabase/client";
 import landingHeroStyles from "./landing-hero.module.css";
 
 type User = { id: string; username: string; matriculationNumber: string; phoneNumber: string | null; role: string; isActive: boolean; createdAt: string };
@@ -751,77 +750,17 @@ export default function HomePage({ initialAuthMode, redirectAfterAuth }: { initi
   }, []);
   useEffect(() => {
     let active = true;
-    let handledSupabaseUserId: string | null = null;
-
-    const restoreLegacySession = async () => {
-      try {
-        const { user: legacyUser } = await requestJson<{ user: User | null }>("/api/auth/legacy-session", { cache: "no-store" });
-        if (active && legacyUser) {
-          setUser(legacyUser);
+    requestJson<{ user: User | null }>("/api/auth/me", { cache: "no-store" })
+      .then(({ user: currentUser }) => {
+        if (active && currentUser) {
+          setUser(currentUser);
           setView("dashboard");
         }
-      } catch (error) {
-        console.warn(`[auth-restore] Legacy session could not be restored (${error instanceof Error ? error.name : "unknown error"}).`);
-      }
-    };
-
-    const restoreSupabaseSession = async (authUser: { id: string } | null) => {
-      if (!active) return;
-      if (!authUser) {
-        handledSupabaseUserId = null;
-        setUser(null);
-        await restoreLegacySession();
-        return;
-      }
-      if (handledSupabaseUserId === authUser.id) return;
-      handledSupabaseUserId = authUser.id;
-
-      try {
-        const response = await fetch("/api/auth/sync", { method: "POST", cache: "no-store" });
-        const data = await response.json() as { user?: User; profileComplete?: boolean; redirectTo?: string; error?: string };
-        if (!response.ok) throw new Error(data.error || "Could not restore the signed-in account.");
-        if (!active) return;
-        if (data.redirectTo) {
-          window.location.assign(data.redirectTo);
-          return;
-        }
-        if (!data.profileComplete) {
-          window.location.assign("/onboarding");
-          return;
-        }
-        if (data.user) {
-          setUser(data.user);
-          setView("dashboard");
-        }
-      } catch (error) {
-        console.warn(`[auth-restore] Supabase session could not be linked to the study profile (${error instanceof Error ? error.name : "unknown error"}).`);
-        if (active) setUser(null);
-      }
-    };
-
-    try {
-      const supabase = createSupabaseClient();
-      const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-        void Promise.resolve().then(() => restoreSupabaseSession(session?.user ?? null));
+      })
+      .catch((error: Error) => {
+        console.warn(`[auth-restore] Mongo app session could not be restored (${error.name}).`);
       });
-      void supabase.auth.getUser()
-        .then(({ data, error }) => {
-          if (error) throw error;
-          return restoreSupabaseSession(data.user);
-        })
-        .catch((error: unknown) => {
-          console.warn(`[auth-restore] Supabase Auth lookup failed (${error instanceof Error ? error.name : "unknown error"}).`);
-          return restoreSupabaseSession(null);
-        });
-      return () => {
-        active = false;
-        subscription.unsubscribe();
-      };
-    } catch (error) {
-      console.warn(`[auth-restore] Supabase client is unavailable (${error instanceof Error ? error.message : "unknown error"}).`);
-      void restoreSupabaseSession(null);
-      return () => { active = false; };
-    }
+    return () => { active = false; };
   }, []);
   useEffect(() => {
     requestJson<{ courses: Course[] }>("/api/courses")

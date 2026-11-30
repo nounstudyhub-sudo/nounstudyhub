@@ -1,11 +1,50 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { ADMIN_SESSION_COOKIE, verifyAdminSessionToken } from "@/lib/admin-session";
+import { APP_SESSION_COOKIE } from "@/lib/auth/constants";
 import { getPublicOrigin } from "@/lib/public-origin";
 
 const canonicalOrigin = "https://nounstudyhub.online";
-const missingConfigurationMessage = "Supabase session refresh is disabled: set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY (or NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY).";
-let missingConfigurationWarningShown = false;
+
+async function verifySupabaseAdminSession(request: NextRequest) {
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
+  const supabasePublishableKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim()
+    || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
+  let response = NextResponse.next({ request });
+
+  if (!supabaseUrl || !supabasePublishableKey) return { isAdmin: false, response };
+
+  try {
+    const supabase = createServerClient(supabaseUrl, supabasePublishableKey, {
+      cookies: {
+        getAll() {
+          return request.cookies.getAll();
+        },
+        setAll(cookiesToSet) {
+          cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value));
+          response = NextResponse.next({ request });
+          cookiesToSet.forEach(({ name, value, options }) => response.cookies.set(name, value, options));
+        },
+      },
+    });
+    const { data: authData, error: authError } = await supabase.auth.getUser();
+    if (authError || !authData.user) return { isAdmin: false, response };
+
+    const { data: profile, error: profileError } = await supabase
+      .from("profiles")
+      .select("role")
+      .eq("id", authData.user.id)
+      .maybeSingle();
+    if (profileError) {
+      console.error(`[proxy] Could not verify Supabase admin role (${profileError.code}).`);
+      return { isAdmin: false, response };
+    }
+    return { isAdmin: profile?.role === "super_admin", response };
+  } catch (error) {
+    console.error(`[proxy] Could not verify Supabase admin session (${error instanceof Error ? error.name : "unknown error"}).`);
+    return { isAdmin: false, response };
+  }
+}
 
 export async function proxy(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
@@ -25,45 +64,43 @@ export async function proxy(request: NextRequest) {
     const isPublicAdminApi = pathname === "/api/admin/login" || pathname === "/api/admin/logout";
     if (isPublicAdminApi) return NextResponse.next();
 
-    const hasValidAdminSession = await verifyAdminSessionToken(
+    let hasValidAdminSession = await verifyAdminSessionToken(
       request.cookies.get(ADMIN_SESSION_COOKIE)?.value,
       process.env.ADMIN_SESSION_SECRET?.trim(),
     );
+    let adminResponse = NextResponse.next({ request });
+    if (!hasValidAdminSession) {
+      const supabaseAdmin = await verifySupabaseAdminSession(request);
+      hasValidAdminSession = supabaseAdmin.isAdmin;
+      adminResponse = supabaseAdmin.response;
+    }
 
     if (isAdminLogin) {
-      return hasValidAdminSession
-        ? NextResponse.redirect(new URL("/admin", publicOrigin))
-        : NextResponse.next();
+      if (!hasValidAdminSession) return NextResponse.next();
+      const redirectResponse = NextResponse.redirect(new URL("/admin", publicOrigin));
+      adminResponse.cookies.getAll().forEach((cookie) => redirectResponse.cookies.set(cookie));
+      return redirectResponse;
     }
 
     if (!hasValidAdminSession) {
       if (isAdminApi) return NextResponse.json({ error: "Admin access required." }, { status: 401 });
       return NextResponse.redirect(new URL("/admin/login", publicOrigin));
     }
-    return NextResponse.next();
+    return adminResponse;
   }
 
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
-  const supabasePublishableKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim()
-    || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
   const isProtectedAppPage = [
     "/dashboard",
     "/student",
+    "/profile",
+    "/mock",
+    "/study-assistant",
+    "/requests",
+    "/leaderboard",
+    "/study-materials",
   ].some((route) => pathname === route || pathname.startsWith(`${route}/`));
-  const isProfileCompletionPage = pathname === "/"
-    || isProtectedAppPage
-    || [
-      "/profile",
-      "/mock",
-      "/study-assistant",
-      "/requests",
-      "/leaderboard",
-      "/courses",
-      "/study-materials",
-    ].some((route) => pathname === route || pathname.startsWith(`${route}/`));
-  const isProfileCompletionApi = [
+  const isProtectedAppApi = [
     "/api/dashboard",
-    "/api/courses",
     "/api/profile",
     "/api/mock",
     "/api/study-assistant",
@@ -74,75 +111,6 @@ export async function proxy(request: NextRequest) {
     "/api/notifications",
     "/api/generate-practice",
   ].some((route) => pathname === route || pathname.startsWith(`${route}/`));
-  const isAuthPage = pathname === "/login"
-    || pathname === "/signup"
-    || pathname === "/auth/login"
-    || pathname === "/auth/signup";
-  const isOnboardingPage = pathname === "/onboarding" || pathname.startsWith("/onboarding/");
-
-  if ((!supabaseUrl || !supabasePublishableKey) && !missingConfigurationWarningShown) {
-    console.warn(missingConfigurationMessage);
-    missingConfigurationWarningShown = true;
-  }
-
-  let response = NextResponse.next({ request });
-  let user: { id: string } | null = null;
-  let authLookupFailed = false;
-  let profile: { username: string | null; matric_number: string | null; role: string | null } | null = null;
-  let profileLookupFailed = false;
-
-  if (supabaseUrl && supabasePublishableKey) {
-    try {
-      const supabase = createServerClient(supabaseUrl, supabasePublishableKey, {
-        cookies: {
-          getAll() {
-            return request.cookies.getAll();
-          },
-          setAll(cookiesToSet) {
-            cookiesToSet.forEach(({ name, value }) => {
-              request.cookies.set(name, value);
-            });
-            response = NextResponse.next({ request });
-            cookiesToSet.forEach(({ name, value, options }) => {
-              response.cookies.set(name, value, options);
-            });
-          },
-        },
-      });
-
-      try {
-        const { data: authData, error: authError } = await supabase.auth.getUser();
-        user = authData.user;
-        authLookupFailed = Boolean(authError && authError.name !== "AuthSessionMissingError");
-      } catch (error) {
-        console.error(`[middleware] Could not verify Supabase session: ${error instanceof Error ? error.name : "unknown error"}`);
-        authLookupFailed = true;
-      }
-
-      if (user && (isAuthPage || isOnboardingPage || isProfileCompletionPage || isProfileCompletionApi)) {
-        try {
-          const { data, error } = await supabase
-            .from("profiles")
-            .select("username, matric_number, role")
-            .eq("id", user.id)
-            .maybeSingle();
-          profile = data;
-          profileLookupFailed = Boolean(error);
-        } catch (error) {
-          console.error(`[middleware] Could not load Supabase profile: ${error instanceof Error ? error.name : "unknown error"}`);
-          profileLookupFailed = true;
-        }
-      }
-    } catch (error) {
-      console.error(`[middleware] Could not initialize Supabase session check: ${error instanceof Error ? error.name : "unknown error"}`);
-      authLookupFailed = true;
-    }
-  }
-
-  const withRefreshedCookies = (redirectResponse: NextResponse) => {
-    response.cookies.getAll().forEach((cookie) => redirectResponse.cookies.set(cookie));
-    return redirectResponse;
-  };
 
   const forwardedProtocol = request.headers
     .get("x-forwarded-proto")
@@ -161,58 +129,18 @@ export async function proxy(request: NextRequest) {
       `${request.nextUrl.pathname}${request.nextUrl.search}`,
       canonicalOrigin,
     );
-    return withRefreshedCookies(NextResponse.redirect(destination));
+    return NextResponse.redirect(destination);
   }
 
-  if (isProtectedAppPage && (authLookupFailed || !user)) {
-    return withRefreshedCookies(NextResponse.redirect(new URL("/login", publicOrigin)));
+  const hasAppSessionCookie = Boolean(request.cookies.get(APP_SESSION_COOKIE)?.value);
+  if (isProtectedAppPage && !hasAppSessionCookie) {
+    return NextResponse.redirect(new URL("/login", publicOrigin));
+  }
+  if (isProtectedAppApi && !hasAppSessionCookie) {
+    return NextResponse.json({ error: "Authentication required." }, { status: 401 });
   }
 
-  if (user && (isProfileCompletionPage || isProfileCompletionApi) && !isOnboardingPage) {
-    if (profileLookupFailed) {
-      return withRefreshedCookies(new NextResponse("Could not verify your account profile.", { status: 503 }));
-    }
-    const isAdmin = profile?.role === "super_admin" || profile?.role === "content_admin";
-    const hasStudentProfile = Boolean(profile?.username?.trim() && profile.matric_number?.trim());
-    if (!isAdmin && !hasStudentProfile) {
-      if (isProfileCompletionApi) {
-        return withRefreshedCookies(NextResponse.json({
-          error: "Complete your student profile before continuing.",
-          redirectTo: "/onboarding",
-        }, { status: 403 }));
-      }
-      return withRefreshedCookies(NextResponse.redirect(new URL("/onboarding", publicOrigin)));
-    }
-  }
-
-  if (isOnboardingPage) {
-    if (!user) {
-      return withRefreshedCookies(NextResponse.redirect(new URL("/login", publicOrigin)));
-    }
-    if (profileLookupFailed) {
-      return withRefreshedCookies(new NextResponse("Could not verify your account profile.", { status: 503 }));
-    }
-    if (profile?.role === "super_admin" || profile?.role === "content_admin") {
-      return withRefreshedCookies(NextResponse.redirect(new URL("/admin/dashboard", publicOrigin)));
-    }
-    if (profile?.username?.trim() && profile.matric_number?.trim()) {
-      return withRefreshedCookies(NextResponse.redirect(new URL("/dashboard", publicOrigin)));
-    }
-  }
-
-  if (isAuthPage && user && request.nextUrl.searchParams.get("error") !== "oauth_callback_failed") {
-    if (profileLookupFailed) {
-      return withRefreshedCookies(new NextResponse("Could not verify your account profile.", { status: 503 }));
-    }
-    const destination = profile?.role === "super_admin" || profile?.role === "content_admin"
-      ? "/admin/dashboard"
-      : profile?.username && profile.matric_number
-        ? "/"
-        : "/onboarding";
-    return withRefreshedCookies(NextResponse.redirect(new URL(destination, publicOrigin)));
-  }
-
-  return response;
+  return NextResponse.next({ request });
 }
 
 export const config = {

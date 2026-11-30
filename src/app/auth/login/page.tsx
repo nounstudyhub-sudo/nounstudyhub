@@ -7,7 +7,13 @@ import AuthPageFrame from "../auth-page-frame";
 import PasswordInput from "../password-input";
 import { createClient } from "@/lib/supabase/client";
 
-function SupabaseLoginForm() {
+type LoginResult = {
+  error?: string;
+  requiresEmail?: boolean;
+  user?: { email?: string | null };
+};
+
+function LoginForm() {
   const searchParams = useSearchParams();
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
@@ -15,78 +21,53 @@ function SupabaseLoginForm() {
   const [busy, setBusy] = useState(false);
   const [emailLinkStep, setEmailLinkStep] = useState(false);
   const [linkEmail, setLinkEmail] = useState("");
-  const [legacyUpgradeToken, setLegacyUpgradeToken] = useState("");
-  const callbackMessage = searchParams.get("error") === "profile"
-    ? "Could not load your account profile. Please try again later."
-    : searchParams.get("error") === "callback"
-      ? "That sign-in link has expired or could not be verified. Please try again."
+  const [emailLinkSent, setEmailLinkSent] = useState(false);
+
+  const callbackMessage = searchParams.get("error") === "google"
+    ? "Google sign-in could not be completed. Please try again."
+    : searchParams.get("error") === "email-in-use"
+      ? "That verified email is already linked to another account. Sign in with that account instead."
       : searchParams.get("error") === "oauth_callback_failed"
-        ? searchParams.get("message") || "Google sign-in could not be completed. Please try again."
+        ? "Google sign-in could not be completed. Please try again."
         : "";
   const resetMessage = searchParams.get("reset") === "success"
     ? "Your password was updated. Sign in with your new password."
     : "";
-
-  async function finishSignIn() {
-    const syncResponse = await fetch("/api/auth/sync", { method: "POST" });
-    const data = await syncResponse.json().catch(() => ({})) as { profileComplete?: boolean; redirectTo?: string; error?: string };
-    if (!syncResponse.ok) throw new Error(data.error || "Could not finish signing in.");
-    window.location.assign(data.redirectTo || (data.profileComplete ? "/dashboard" : "/onboarding"));
-  }
-
-  async function signInWithEmail(email: string) {
-    const supabase = createClient();
-    const { error: signinError } = await supabase.auth.signInWithPassword({ email, password });
-    if (signinError) {
-      throw new Error("Your account was upgraded, but sign-in could not be completed. Please log in with your email and password.");
-    }
-    await finishSignIn();
-  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
     setBusy(true);
     try {
-      const response = await fetch("/api/auth/supabase-login", {
+      const response = await fetch("/api/auth/login", {
         method: "POST",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ identifier: identifier.trim(), password }),
       });
-      const loginData = await response.json().catch(() => ({})) as { error?: string };
-      if (response.ok) {
-        await finishSignIn();
-        return;
-      }
-
-      const legacyResponse = await fetch("/api/auth/legacy-check", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ identifier: identifier.trim(), password }),
-      });
-      const legacyData = await legacyResponse.json().catch(() => ({})) as {
-        error?: string;
-        requiresEmail?: boolean;
-        token?: string;
-        upgraded?: boolean;
-        email?: string;
-      };
-      if (!legacyResponse.ok) {
-        throw new Error(legacyData.error || loginData.error || "Invalid username or password.");
-      }
-      if (legacyData.requiresEmail && legacyData.token) {
-        setLegacyUpgradeToken(legacyData.token);
-        setLinkEmail("");
+      const data = await response.json().catch(() => ({})) as LoginResult;
+      if (!response.ok) throw new Error(data.error || "Invalid username or password.");
+      if (data.requiresEmail) {
+        setLinkEmail(data.user?.email ?? "");
+        setEmailLinkSent(false);
         setEmailLinkStep(true);
         return;
       }
-      if (legacyData.upgraded && legacyData.email) {
-        await signInWithEmail(legacyData.email);
-        return;
+      const destination = searchParams.get("next");
+      let safeDestination = "/dashboard";
+      if (destination) {
+        try {
+          const parsedDestination = new URL(destination, window.location.origin);
+          if (parsedDestination.origin === window.location.origin && destination.startsWith("/")) {
+            safeDestination = `${parsedDestination.pathname}${parsedDestination.search}${parsedDestination.hash}`;
+          }
+        } catch {
+          safeDestination = "/dashboard";
+        }
       }
-      throw new Error("Could not upgrade this account. Please try again.");
-    } catch (signinError) {
-      setError(signinError instanceof Error ? signinError.message : "Could not sign in.");
+      window.location.assign(safeDestination);
+    } catch (loginError) {
+      setError(loginError instanceof Error ? loginError.message : "Could not sign in.");
     } finally {
       setBusy(false);
     }
@@ -97,20 +78,17 @@ function SupabaseLoginForm() {
     setError("");
     setBusy(true);
     try {
-      const response = await fetch("/api/auth/legacy-upgrade", {
+      const response = await fetch("/api/auth/link-email", {
         method: "POST",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          token: legacyUpgradeToken,
-          email: linkEmail.trim(),
-          password,
-        }),
+        body: JSON.stringify({ email: linkEmail.trim() }),
       });
-      const data = await response.json().catch(() => ({})) as { error?: string; email?: string };
-      if (!response.ok || !data.email) throw new Error(data.error || "Could not link that email address.");
-      await signInWithEmail(data.email);
-    } catch (upgradeError) {
-      setError(upgradeError instanceof Error ? upgradeError.message : "Could not link that email address.");
+      const result = await response.json().catch(() => ({})) as { error?: string; message?: string };
+      if (!response.ok) throw new Error(result.error || "Could not send the verification email.");
+      setEmailLinkSent(true);
+    } catch (linkError) {
+      setError(linkError instanceof Error ? linkError.message : "Could not send the verification email.");
     } finally {
       setBusy(false);
     }
@@ -150,7 +128,7 @@ function SupabaseLoginForm() {
           {error && <p className="form-error" role="alert">{error}</p>}
           {!error && callbackMessage && <p className="form-error" role="alert">{callbackMessage}</p>}
           {resetMessage && <p className="form-success" role="status">{resetMessage}</p>}
-          <div className="auth-inline-link"><Link href="/reset-password">Forgot password?</Link></div>
+          <div className="auth-inline-link"><Link href="/forgot-password">Forgot password?</Link></div>
           <button className="button full-button" type="submit" disabled={busy}>{busy ? "Logging in…" : "Log in →"}</button>
         </form>
       </>
@@ -158,14 +136,15 @@ function SupabaseLoginForm() {
       <form className="auth-form legacy-email-link-form" onSubmit={(event) => void submitEmailLink(event)}>
         <div>
           <h2>Link Email to Upgrade Account</h2>
-          <p>Enter an email address for your account. Your existing password and study history will be kept.</p>
+          <p>Verify ownership of an email address. Your existing password and study history will be kept.</p>
         </div>
         <label>Email address<input autoComplete="email" type="email" required maxLength={254} value={linkEmail} onChange={(event) => setLinkEmail(event.target.value)} placeholder="example@gmail.com" /></label>
         {error && <p className="form-error" role="alert">{error}</p>}
-        <button className="button full-button" type="submit" disabled={busy}>{busy ? "Linking account…" : "Link email →"}</button>
+        {emailLinkSent && <p className="form-success" role="status">Check your inbox and open the verification link in this browser to finish linking your email.</p>}
+        <button className="button full-button" type="submit" disabled={busy}>{busy ? "Sending verification…" : "Verify email →"}</button>
         <button className="button button-secondary full-button" type="button" disabled={busy} onClick={() => {
           setEmailLinkStep(false);
-          setLegacyUpgradeToken("");
+          setEmailLinkSent(false);
           setError("");
         }}>Back to log in</button>
       </form>
@@ -176,8 +155,8 @@ function SupabaseLoginForm() {
   </AuthPageFrame>;
 }
 
-export default function SupabaseLoginPage() {
+export default function LoginPage() {
   return <Suspense fallback={<main className="auth-page" role="status">Loading sign-in…</main>}>
-    <SupabaseLoginForm />
+    <LoginForm />
   </Suspense>;
 }

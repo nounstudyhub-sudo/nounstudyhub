@@ -3,19 +3,18 @@ import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from
 import bcrypt from "bcryptjs";
 import { connectToDatabase } from "@/db";
 import { Session, User, idString, type UserRecord } from "@/db/models";
-import { getLegacyCurrentUser } from "@/lib/auth/legacy-session";
-import { createClient as createSupabaseServerClient } from "@/lib/supabase/server";
+import { APP_SESSION_COOKIE, getLegacyCurrentUser } from "@/lib/auth/legacy-session";
 
-const SESSION_COOKIE = "nounstudyhub_session";
 const SESSION_DAYS = 30;
 
-export { getLegacyCurrentUser } from "@/lib/auth/legacy-session";
+export { APP_SESSION_COOKIE, getLegacyCurrentUser } from "@/lib/auth/legacy-session";
 
 type PublicUser = {
   id: string;
   username: string;
   matriculationNumber: string;
   phoneNumber: string | null;
+  email: string | null;
   role: string;
   isActive: boolean;
   createdAt: Date;
@@ -50,6 +49,7 @@ export function publicUser(user: UserRecord): PublicUser {
     username: user.username,
     matriculationNumber: user.matriculationNumber,
     phoneNumber: user.phoneNumber,
+    email: user.email ?? null,
     role: user.role,
     isActive: user.isActive,
     createdAt: user.createdAt,
@@ -62,10 +62,10 @@ export async function createSession(userId: string) {
   const expiresAt = new Date(Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000);
   await Session.create({ token, userId, expiresAt });
   const cookieStore = await cookies();
-  // Keep the cookie usable behind TLS-terminating proxies that forward HTTP internally.
-  cookieStore.set(SESSION_COOKIE, token, {
+  cookieStore.set(APP_SESSION_COOKIE, token, {
     httpOnly: true,
     sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
     path: "/",
     maxAge: SESSION_DAYS * 24 * 60 * 60,
     expires: expiresAt,
@@ -74,43 +74,29 @@ export async function createSession(userId: string) {
 
 export async function clearSession() {
   const cookieStore = await cookies();
-  const token = cookieStore.get(SESSION_COOKIE)?.value;
+  const token = cookieStore.get(APP_SESSION_COOKIE)?.value;
   if (token) {
     await connectToDatabase();
     await Session.deleteOne({ token });
   }
-  cookieStore.delete(SESSION_COOKIE);
-
-  if (process.env.NEXT_PUBLIC_SUPABASE_URL && (
-    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
-  )) {
-    const supabase = await createSupabaseServerClient();
-    const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
-    if (sessionError) throw sessionError;
-    if (sessionData.session) {
-      const { error } = await supabase.auth.signOut();
-      if (error) throw error;
-    }
-  }
+  cookieStore.delete(APP_SESSION_COOKIE);
 }
 
 export async function getCurrentUser() {
-  const hasSupabaseConfiguration = process.env.NEXT_PUBLIC_SUPABASE_URL && (
-    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
-  );
-  if (hasSupabaseConfiguration) {
-    const supabase = await createSupabaseServerClient();
-    const { data, error } = await supabase.auth.getUser();
-    if (error && error.name !== "AuthSessionMissingError") throw error;
-    if (data.user) {
-      await connectToDatabase();
-      const user = await User.findOne({ supabaseUserId: data.user.id }).lean();
-      if (user?.isActive) return { ...user, id: idString(user._id) };
-      return null;
-    }
-  }
-
   return getLegacyCurrentUser();
+}
+
+export async function authenticateUser(identifier: string, password: string) {
+  const normalizedIdentifier = identifier.trim();
+  const identity = normalizedIdentifier.includes("@")
+    ? { email: normalizedIdentifier.toLowerCase() }
+    : { username: normalizedIdentifier.toLowerCase() };
+  await connectToDatabase();
+  const user = await User.findOne(identity)
+    .collation({ locale: "en", strength: 2 });
+  if (!user || !user.isActive || !await verifyPassword(password, user.passwordHash)) return null;
+  await createSession(user._id.toString());
+  return user;
 }
 
 export async function requireUser() {

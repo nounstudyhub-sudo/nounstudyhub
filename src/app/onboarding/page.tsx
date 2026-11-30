@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { createClient } from "@/lib/supabase/client";
 import { normalizeMatriculationNumber, normalizeNigerianPhoneDigits } from "@/lib/student-profile";
 import styles from "./onboarding.module.css";
 
@@ -17,31 +16,23 @@ export default function OnboardingPage() {
 
   useEffect(() => {
     let active = true;
-    async function loadProfile() {
+    async function loadIdentity() {
       try {
-        const supabase = createClient();
-        const { data: authData, error: authError } = await supabase.auth.getUser();
-        if (authError || !authData.user) {
+        const response = await fetch("/api/auth/onboarding", { cache: "no-store" });
+        if (response.status === 401) {
           window.location.replace("/login");
           return;
         }
-        const { data: profile, error: profileError } = await supabase
-          .from("profiles")
-          .select("username, matric_number, phone")
-          .eq("id", authData.user.id)
-          .maybeSingle();
-        if (profileError) throw profileError;
+        const result = await response.json() as { email?: string; error?: string };
+        if (!response.ok) throw new Error(result.error || "Could not verify your Google sign-in.");
         if (!active) return;
-        setUsername(profile?.username ?? "");
-        setMatricNumber(profile?.matric_number ?? "");
-        setPhone(profile?.phone ?? "");
-      } catch {
-        if (active) setError("Could not load your student profile. Please try again.");
+      } catch (loadError) {
+        if (active) setError(loadError instanceof Error ? loadError.message : "Could not verify your Google sign-in.");
       } finally {
         if (active) setLoading(false);
       }
     }
-    void loadProfile();
+    void loadIdentity();
     return () => { active = false; };
   }, []);
 
@@ -56,7 +47,7 @@ export default function OnboardingPage() {
       if (!/^[a-z0-9_]{3,40}$/.test(normalizedUsername)) throw new Error("Use 3–40 letters, numbers, or underscores for your username.");
       const phoneDigits = normalizeNigerianPhoneDigits(phone);
       if (phone && phoneDigits.length !== 10) throw new Error("Enter exactly 10 digits after +234-.");
-      const response = await fetch(claimRequired ? "/api/auth/claim-legacy" : "/api/auth/onboarding", {
+      const response = await fetch("/api/auth/onboarding", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -91,7 +82,7 @@ export default function OnboardingPage() {
           <>
             <div className={styles.googleBadge}>
               <span className={styles.googleMark} aria-hidden="true">G</span>
-              Signed in with Google
+              Complete your Google account
             </div>
             <h1 id="onboarding-title">Complete Your Student Profile</h1>
             <p className={styles.subtitle}>One last step before you start studying.</p>
@@ -139,7 +130,7 @@ export default function OnboardingPage() {
               </label>
               {claimRequired && (
                 <div className={styles.claimPrompt}>
-                  <p>This username/matric number belongs to an existing NounStudyHub account. Enter your old password to link your study history.</p>
+                  <p>This matriculation number belongs to an existing account. Enter its password to link your Google email and keep your study history.</p>
                   <label>
                     Old password
                     <input
