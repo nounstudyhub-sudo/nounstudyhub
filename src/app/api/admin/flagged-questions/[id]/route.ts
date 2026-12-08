@@ -1,7 +1,8 @@
 import mongoose from "mongoose";
 import { connectToDatabase } from "@/db";
-import { Course, FlaggedQuestion, Notification, Question, objectIdOrNull } from "@/db/models";
+import { Course, FlaggedQuestion, Question, objectIdOrNull } from "@/db/models";
 import { requireAdmin } from "@/lib/auth";
+import { createNotification } from "@/lib/notifications";
 
 type QuestionFields = {
   question: string;
@@ -44,19 +45,6 @@ function validateQuestionFields(payload: Record<string, unknown>, questionType: 
   };
 }
 
-function resolutionNotification(userId: unknown, questionText: string, courseCode: string) {
-  const snippet = questionText.trim().slice(0, 100);
-  return {
-    userId,
-    title: "Flagged Question Update",
-    message: `Thank you! Your report for question '${snippet}' in ${courseCode} has been reviewed and updated.`,
-    type: "flag_resolved",
-    read: false,
-    readAt: null,
-    createdAt: new Date(),
-  };
-}
-
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     await requireAdmin();
@@ -75,7 +63,11 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 
     await connectToDatabase();
     const session = await mongoose.startSession();
-    const outcome: { response: { status: string } | null; conflict: boolean } = { response: null, conflict: false };
+    const outcome: {
+      response: { status: string } | null;
+      conflict: boolean;
+      notifications: { userId: unknown; questionId: string; questionText: string; courseCode: string; action: string }[];
+    } = { response: null, conflict: false, notifications: [] };
     try {
       await session.withTransaction(async () => {
         const flag = await FlaggedQuestion.findById(flagId).session(session);
@@ -90,7 +82,16 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
         if (!question) {
           if (action === "delete") {
             flag.status = "deleted";
+            flag.resolvedAt = new Date();
+            flag.resolvedBy = "Admin";
             await flag.save({ session });
+            outcome.notifications = [{
+              userId: flag.userId,
+              questionId: flag.questionId.toString(),
+              questionText: "",
+              courseCode: "the course",
+              action: "removed",
+            }];
             outcome.response = { status: "deleted" };
             return;
           }
@@ -99,6 +100,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
         const course = await Course.findById(flag.courseId).select("code").session(session).lean();
         const courseCode = course?.code ?? "the course";
         const originalQuestion = question.question;
+        const resolvedAt = new Date();
 
         if (action === "approve") {
           if (flag.status !== "ready_for_approval" || !flag.aiProposal) {
@@ -112,26 +114,47 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
           question.optionD = flag.aiProposal.optionD ?? null;
           question.correctAnswer = flag.aiProposal.correctAnswer ?? question.correctAnswer;
           await question.save({ session });
-          flag.status = "resolved";
+          flag.status = "approved";
         } else if (action === "update") {
           const fields = validateQuestionFields(payload, question.questionType);
           if (!fields) throw new Error("Check the question, all options, and correct answer before saving.");
           Object.assign(question, fields);
           await question.save({ session });
-          flag.status = "resolved";
+          flag.status = "edited";
         } else if (action === "dismiss" || action === "reject") {
           flag.status = "dismissed";
         } else {
+          const affectedFlags = await FlaggedQuestion.find({ questionId: flag.questionId })
+            .select("userId")
+            .session(session)
+            .lean();
           await Question.deleteOne({ _id: flag.questionId }, { session });
-          await FlaggedQuestion.updateMany({ questionId: flag.questionId }, { $set: { status: "deleted" } }, { session });
+          await FlaggedQuestion.updateMany(
+            { questionId: flag.questionId },
+            { $set: { status: "deleted", resolvedAt, resolvedBy: "Admin" } },
+            { session },
+          );
+          outcome.notifications = affectedFlags.map((affectedFlag) => ({
+            userId: affectedFlag.userId,
+            questionId: flag.questionId.toString(),
+            questionText: originalQuestion,
+            courseCode,
+            action: "removed",
+          }));
           outcome.response = { status: "deleted" };
           return;
         }
 
+        flag.resolvedAt = resolvedAt;
+        flag.resolvedBy = "Admin";
         await flag.save({ session });
-        if (action === "approve" || action === "update" || action === "dismiss" || action === "reject") {
-          await Notification.create([resolutionNotification(flag.userId, originalQuestion, courseCode)], { session });
-        }
+        outcome.notifications = [{
+          userId: flag.userId,
+          questionId: flag.questionId.toString(),
+          questionText: originalQuestion,
+          courseCode,
+          action: action === "dismiss" || action === "reject" ? "dismissed" : "updated",
+        }];
         outcome.response = { status: flag.status };
       });
     } finally {
@@ -141,6 +164,29 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     if (outcome.conflict) return Response.json({ error: "This flag has already been resolved." }, { status: 409 });
     const response = outcome.response;
     if (!response) return Response.json({ error: "Flagged question not found." }, { status: 404 });
+    for (const notification of outcome.notifications) {
+      const reporterId = objectIdOrNull(notification.userId);
+      if (!reporterId) {
+        console.error(`[notification-trigger] source=flag-review flagId=${flagId.toString()} has no valid reporter id.`);
+      } else {
+        const snippet = notification.questionText.trim().slice(0, 100);
+        const subject = snippet ? `Your report for “${snippet}”` : "Your flagged question report";
+        await createNotification("flag-review", {
+          recipientType: "student",
+          recipientId: reporterId,
+          type: "flag_reviewed",
+          title: "Flagged question reviewed",
+          message: `${subject} in ${notification.courseCode} has been ${notification.action}.`,
+          link: "/dashboard?view=history",
+          meta: {
+            flagId,
+            questionId: notification.questionId,
+            courseCode: notification.courseCode,
+            action: notification.action,
+          },
+        });
+      }
+    }
     return Response.json({ id: flagId.toString(), status: response.status });
   } catch (error) {
     if (error instanceof Error && (error.message === "UNAUTHORIZED" || error.message === "FORBIDDEN")) {

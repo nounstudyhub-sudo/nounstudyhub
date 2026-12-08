@@ -1,75 +1,130 @@
+import { createHash } from "node:crypto";
 import { connectToDatabase } from "@/db";
-import { MockAttempt, User } from "@/db/models";
+import { LeaderboardCache, LeaderboardSnapshot, MockAttempt, User } from "@/db/models";
 import { requireUser } from "@/lib/auth";
+import { getLeaderboardPeriodRange, normalizeLeaderboardPeriod } from "@/lib/leaderboard-period";
+
+type CachedCandidate = {
+  id: string;
+  username: string;
+  average: number;
+  attempts: number;
+  shared: number;
+};
+
+function isUnauthorized(error: unknown) {
+  return error instanceof Error && error.message === "UNAUTHORIZED";
+}
 
 export async function GET(request: Request) {
   try {
     const user = await requireUser();
     await connectToDatabase();
-    const requestedPeriod = new URL(request.url).searchParams.get("period");
-    const period = requestedPeriod === "last_month" ? "last_month" : "this_month";
     const now = new Date();
-    const startOfCurrentMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-    const startOfLastMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
-    const endOfLastMonth = new Date(startOfCurrentMonth.getTime() - 1);
-    const periodFilter = period === "last_month"
-      ? { submittedAt: { $gte: startOfLastMonth, $lte: endOfLastMonth } }
-      : { submittedAt: { $gte: startOfCurrentMonth, $lte: now } };
+    const period = normalizeLeaderboardPeriod(new URL(request.url).searchParams.get("period"));
+    const range = getLeaderboardPeriodRange(period, now);
+    const dateFilter = range.endExclusive
+      ? { submittedAt: { $gte: range.start, $lt: range.end } }
+      : { submittedAt: { $gte: range.start, $lte: range.end } };
     const pastQuestionFilter = { $or: [{ type: "PAST_QUESTION" }, { type: { $exists: false } }] };
-    const myCourseIds = await MockAttempt.distinct("courseId", { userId: user._id, ...pastQuestionFilter, ...periodFilter });
-    const [candidateRows, myStatsRows] = await Promise.all([
+    const attemptsFilter = { userId: user._id, ...pastQuestionFilter, ...dateFilter };
+    const myCourseIds = await MockAttempt.distinct("courseId", attemptsFilter);
+    const cohortIds = myCourseIds.map(String).sort();
+    const cohortHash = createHash("sha256").update(cohortIds.join(",")).digest("hex");
+    const cacheKey = `${period}:${cohortHash}`;
+    const [myStatsRows, allTimeCourseIds, cached] = await Promise.all([
       MockAttempt.aggregate([
-        { $match: { userId: { $ne: user._id }, ...pastQuestionFilter, ...periodFilter } },
+        { $match: attemptsFilter },
+        { $group: { _id: null, average: { $avg: "$percentage" }, attempts: { $sum: 1 }, courses: { $addToSet: "$courseId" } } },
+      ]),
+      MockAttempt.distinct("courseId", {
+        userId: user._id,
+        submittedAt: { $type: "date" },
+        ...pastQuestionFilter,
+      }),
+      LeaderboardCache.findOne({ key: cacheKey, expiresAt: { $gt: now } }).lean(),
+    ]);
+
+    let candidates: CachedCandidate[] = cached?.payload as CachedCandidate[] | undefined ?? [];
+    if (!cached) {
+      const candidateRows = await MockAttempt.aggregate([
+        { $match: { userId: { $ne: user._id }, ...pastQuestionFilter, ...dateFilter } },
         { $group: { _id: "$userId", average: { $avg: "$percentage" }, attempts: { $sum: 1 }, courses: { $addToSet: "$courseId" } } },
         { $match: { attempts: { $gte: 2 } } },
         { $addFields: { shared: { $size: { $setIntersection: ["$courses", myCourseIds] } } } },
         { $sort: { shared: -1, average: -1, attempts: -1 } },
-      ]),
-      MockAttempt.aggregate([
-        { $match: { userId: user._id, ...pastQuestionFilter, ...periodFilter } },
-        { $group: { _id: null, average: { $avg: "$percentage" }, attempts: { $sum: 1 }, courses: { $addToSet: "$courseId" } } },
-      ]),
-    ]);
-    const myStats = myStatsRows[0] ?? { average: null, attempts: 0, courses: [] };
-    const eligibleStudents = await User.find({ _id: { $in: candidateRows.map((row) => row._id) }, role: "student", isActive: true }).select("username").lean();
-    const usernameById = new Map(eligibleStudents.map((item) => [String(item._id), item.username]));
-    const all = candidateRows.filter((row) => usernameById.has(String(row._id))).map((row) => ({ ...row, username: usernameById.get(String(row._id)) ?? "" }));
-
-    // Minimum acceptable match is 5 shared courses (per the platform rules).
-    const suitable = all.filter((row) => row.shared >= 5);
-    const bestShared = all.length ? all[0].shared : 0;
-    const myAttempts = Number(myStats.attempts ?? 0);
-    const myAverage = myStats.average === null || myStats.average === undefined ? 0 : Number(myStats.average);
-    const eligible = myAttempts >= 2;
-
-    const ranked = suitable.slice(0, 20).map((row, index) => ({
-      rank: index + 1,
-      username: row.username,
-      shared: Number(row.shared),
-      average: Number(row.average),
-      attempts: Number(row.attempts),
-    }));
-
-    // Where the signed-in student would sit, based on their own average.
-    let myRank: number | null = null;
-    if (eligible && suitable.length > 0) {
-      const ahead = suitable.filter((row) => Number(row.average) > myAverage).length;
-      myRank = ahead + 1;
+      ]);
+      const activeUsers = candidateRows.length
+        ? await User.find({
+          _id: { $in: candidateRows.map((row) => row._id) },
+          role: "student",
+          isActive: true,
+        }).select("_id username").lean()
+        : [];
+      const usernameById = new Map(activeUsers.map((item) => [String(item._id), item.username]));
+      candidates = candidateRows
+        .filter((row) => usernameById.has(String(row._id)))
+        .map((row) => ({
+          id: String(row._id),
+          username: usernameById.get(String(row._id)) ?? "",
+          average: Number(row.average),
+          attempts: Number(row.attempts),
+          shared: Number(row.shared),
+        }));
+      await LeaderboardCache.updateOne(
+        { key: cacheKey },
+        { $set: { payload: candidates, expiresAt: new Date(now.getTime() + 5 * 60 * 1000) } },
+        { upsert: true },
+      );
     }
 
-    const forming = !eligible || suitable.length < 3 || bestShared < 5;
+    const myStats = myStatsRows[0] ?? { average: null, attempts: 0, courses: [] };
+    // Keep the five-shared-course minimum and the existing shared/average/attempt sort order.
+    const suitable = candidates.filter((row) => row.shared >= 5);
+    const bestShared = candidates[0]?.shared ?? 0;
+    const myAttempts = Number(myStats.attempts ?? 0);
+    const myAverage = myStats.average === null || myStats.average === undefined ? 0 : Number(myStats.average);
+    const myCourseCount = allTimeCourseIds.length;
+    const eligible = myAttempts >= 2 && myCourseCount >= 5;
+    const ranked = suitable.slice(0, 20).map((row, index) => ({
+      id: row.id,
+      rank: index + 1,
+      username: row.username,
+      shared: row.shared,
+      average: row.average,
+      attempts: row.attempts,
+    }));
+    const myRank = eligible && suitable.length > 0
+      ? suitable.filter((row) => row.average > myAverage).length + 1
+      : null;
+    const snapshotCohortKey = createHash("sha256")
+      .update([String(user._id), ...suitable.map((row) => row.id)].sort().join(","))
+      .digest("hex");
+    const snapshot = await LeaderboardSnapshot.findOne({
+      userId: user._id,
+      cohortKey: snapshotCohortKey,
+    }).select("change").lean();
 
     return Response.json({
       period,
+      range: { start: range.start.toISOString(), end: range.end.toISOString(), label: range.label },
       rows: ranked,
-      forming,
+      forming: myCourseCount < 5,
       groupSize: suitable.length,
       bestShared,
-      me: eligible
-        ? { username: user.username, average: myAverage, attempts: myAttempts, rank: myRank, courses: myStats.courses.length }
-          : { username: user.username, average: myAverage, attempts: myAttempts, rank: null, courses: myStats.courses.length },
-    });
-  } catch {
-    return Response.json({ error: "Please log in." }, { status: 401 });
+      me: {
+        username: user.username,
+        average: myAverage,
+        attempts: myAttempts,
+        rank: myRank,
+        rankChange: period === "last30" ? snapshot?.change ?? null : null,
+        courses: myCourseCount,
+        shared: myCourseIds.length,
+      },
+    }, { headers: { "Cache-Control": "no-store" } });
+  } catch (error) {
+    if (isUnauthorized(error)) return Response.json({ error: "Please log in." }, { status: 401 });
+    console.error("[leaderboard] Could not load student leaderboard:", error);
+    return Response.json({ error: "Could not load leaderboard." }, { status: 500 });
   }
 }

@@ -202,10 +202,20 @@ async function generateProposal(prompt: string, questionType: ProposedQuestion["
     userPrompt: prompt,
     jsonMode: true,
     maxOutputTokens: 4000,
+    validateJson: (value) => {
+      try {
+        parseProposal(JSON.stringify(value), questionType, materialText);
+        return true;
+      } catch {
+        return false;
+      }
+    },
   });
   return {
     proposal: parseProposal(result.text, questionType, materialText),
     provider: result.provider,
+    priority: result.priority,
+    attempts: result.attempts,
   };
 }
 
@@ -222,17 +232,17 @@ export async function processFlagAudit(flagId: string) {
     if (!question || !course) throw new Error("Flagged question or course no longer exists.");
     const materialText = await loadMaterialContext(course, question.question);
     const prompt = buildPrompt(question, flag.reason, course, materialText);
-    const { proposal, provider } = await generateProposal(prompt, question.questionType as ProposedQuestion["questionType"], materialText);
+    const { proposal, provider, priority, attempts } = await generateProposal(prompt, question.questionType as ProposedQuestion["questionType"], materialText);
     return await FlaggedQuestion.findOneAndUpdate(
       { _id: flag._id, status: { $in: ["raw_student_flag", "pending"] } },
-      { $set: { status: "ready_for_approval", origin: "AI_ANALYZED", aiProposal: proposal, aiProvider: provider } },
+      { $set: { status: "ready_for_approval", origin: "AI_ANALYZED", aiProposal: proposal, aiProvider: provider, aiPriority: priority, attempts } },
       { new: true },
     ).lean();
   } catch (error) {
     console.warn(`[flag-audit] Flag ${flagId} stored for manual review (${error instanceof Error ? error.message : "unknown error"}).`);
     return FlaggedQuestion.findOneAndUpdate(
       { _id: flag._id, status: { $in: ["raw_student_flag", "pending"] } },
-      { $set: { status: "raw_student_flag", origin: "RAW_FALLBACK" }, $unset: { aiProposal: 1, aiProvider: 1 } },
+      { $set: { status: "raw_student_flag", origin: "RAW_FALLBACK" }, $unset: { aiProposal: 1, aiProvider: 1, aiPriority: 1, attempts: 1 } },
       { new: true },
     ).lean();
   }

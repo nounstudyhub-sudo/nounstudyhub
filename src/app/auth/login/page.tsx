@@ -2,24 +2,28 @@
 
 import Link from "next/link";
 import { Suspense, useState, type FormEvent } from "react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import AuthPageFrame from "../auth-page-frame";
 import PasswordInput from "../password-input";
 import { createClient } from "@/lib/supabase/client";
+import { getSafeStudentRedirect } from "@/lib/auth/redirect";
 
 type LoginResult = {
   error?: string;
+  ok?: boolean;
   requiresEmail?: boolean;
+  redirectTo?: string;
   user?: { email?: string | null };
 };
 
 function LoginForm() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [emailLinkStep, setEmailLinkStep] = useState(false);
+  const [emailLinkStep, setEmailLinkStep] = useState(searchParams.get("linkEmail") === "1");
   const [linkEmail, setLinkEmail] = useState("");
   const [emailLinkSent, setEmailLinkSent] = useState(false);
 
@@ -38,12 +42,17 @@ function LoginForm() {
     event.preventDefault();
     setError("");
     setBusy(true);
+    let navigating = false;
     try {
       const response = await fetch("/api/auth/login", {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ identifier: identifier.trim(), password }),
+        body: JSON.stringify({
+          identifier: identifier.trim(),
+          password,
+          next: searchParams.get("next"),
+        }),
       });
       const data = await response.json().catch(() => ({})) as LoginResult;
       if (!response.ok) throw new Error(data.error || "Invalid username or password.");
@@ -53,23 +62,16 @@ function LoginForm() {
         setEmailLinkStep(true);
         return;
       }
-      const destination = searchParams.get("next");
-      let safeDestination = "/dashboard";
-      if (destination) {
-        try {
-          const parsedDestination = new URL(destination, window.location.origin);
-          if (parsedDestination.origin === window.location.origin && destination.startsWith("/")) {
-            safeDestination = `${parsedDestination.pathname}${parsedDestination.search}${parsedDestination.hash}`;
-          }
-        } catch {
-          safeDestination = "/dashboard";
-        }
+      if (!data.ok || !data.redirectTo || getSafeStudentRedirect(data.redirectTo) !== data.redirectTo) {
+        throw new Error("Could not determine where to continue after sign-in.");
       }
-      window.location.assign(safeDestination);
+      navigating = true;
+      router.replace(data.redirectTo);
+      router.refresh();
     } catch (loginError) {
       setError(loginError instanceof Error ? loginError.message : "Could not sign in.");
     } finally {
-      setBusy(false);
+      if (!navigating) setBusy(false);
     }
   }
 
@@ -99,9 +101,12 @@ function LoginForm() {
     setBusy(true);
     try {
       const supabase = createClient();
+      const callbackUrl = new URL("/auth/callback", window.location.origin);
+      const next = getSafeStudentRedirect(searchParams.get("next"));
+      if (next) callbackUrl.searchParams.set("next", next);
       const { error: oauthError } = await supabase.auth.signInWithOAuth({
         provider: "google",
-        options: { redirectTo: `${window.location.origin}/auth/callback` },
+        options: { redirectTo: callbackUrl.toString() },
       });
       if (oauthError) throw oauthError;
     } catch (oauthError) {

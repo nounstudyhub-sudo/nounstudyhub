@@ -4,7 +4,7 @@ import { Course, Module, Summary } from "@/db/models";
 import { requireUser } from "@/lib/auth";
 import { aiErrorResponse, generateAiResponse } from "@/lib/ai";
 import { MCQ_QUALITY_AUDIT_RULES } from "@/lib/mcq-quality-rules";
-import { createSignedCoursePdfUrl } from "@/lib/course-storage";
+import { getRelevantCourseMaterialChunks } from "@/lib/course-material-jobs";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -124,20 +124,10 @@ async function loadCourseContext(course: {
     .slice(0, 5)
     .map(({ text }) => text.slice(0, 2200));
 
-  const pdfSources = [
-    { kind: "material" as const, label: "Course PDF" as const, url: course.materialPdfUrl },
-    { kind: "summary" as const, label: "Summary PDF" as const, url: course.summaryPdfUrl },
-  ].flatMap(({ kind, label, url }) => trustedCoursePdfUrl(url, courseId, kind) ? [{ kind, label }] : []);
-  const pdfTexts = await Promise.all(pdfSources.map(async ({ kind, label }) => {
-    try {
-      const signedUrl = await createSignedCoursePdfUrl(courseId, kind);
-      const text = await extractPdfText(signedUrl.toString());
-      return text ? `${label}:\n${text}` : "";
-    } catch (error) {
-      console.warn(`[generate-practice] Could not extract ${label} for ${course.code} (${error instanceof Error ? error.name : "unknown error"}).`);
-      return "";
-    }
-  }));
+  const pdfChunks = await getRelevantCourseMaterialChunks(courseId, topic, 8);
+  const pdfTexts = pdfChunks.map((chunk) =>
+    `${chunk.kind === "summary" ? "Summary PDF" : "Course PDF"} (page ${chunk.pageStart}):\n${chunk.text}`,
+  );
   const materialText = [
     ...pdfTexts.filter(Boolean),
     ...(relevantSummaries.length ? [`Relevant module summaries:\n${relevantSummaries.join("\n\n")}`] : []),

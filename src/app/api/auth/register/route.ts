@@ -1,6 +1,7 @@
 import { connectToDatabase } from "@/db";
-import { Notification, User } from "@/db/models";
+import { User } from "@/db/models";
 import { createSession, hashPassword, publicUser, safeText } from "@/lib/auth";
+import { createNotification } from "@/lib/notifications";
 import { normalizeNigerianPhoneDigits } from "@/lib/student-profile";
 
 export async function POST(request: Request) {
@@ -35,7 +36,15 @@ export async function POST(request: Request) {
       matriculationNumber,
       phoneNumber: phoneDigits ? `+234-${phoneDigits}` : null,
     });
-    await Notification.create({ userId: null, type: "admin", message: `New student registered: ${username}`, link: "/admin/dashboard" }).catch(() => undefined);
+    await createNotification("manual-signup", {
+      recipientType: "admin",
+      recipientId: null,
+      type: "user_joined",
+      title: "New student joined",
+      message: `New student registered: ${username}`,
+      link: "/admin/users",
+      meta: { studentId: user._id, username },
+    });
     await createSession(user._id.toString());
     return Response.json({ user: publicUser(user) }, { status: 201 });
   } catch (error) {

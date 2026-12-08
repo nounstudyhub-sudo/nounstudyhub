@@ -3,6 +3,7 @@ import { connectToDatabase } from "@/db";
 import { AdminImport, Course, CourseView, Favorite, MockAnswer, MockAttempt, Module, Question, QuestionBank, Summary, objectIdOrNull, withId } from "@/db/models";
 import { requireAdmin, safeText } from "@/lib/auth";
 import { AdminAuthorizationError } from "@/lib/auth/requireAdmin";
+import { notifyAllStudents } from "@/lib/notifications";
 
 export async function GET() {
   try {
@@ -40,8 +41,27 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  try { await requireAdmin(); await connectToDatabase(); const body = await request.json(); const code = safeText(body.code, 20).toUpperCase(); const title = safeText(body.title, 160); const description = safeText(body.description, 500); if (!code || !title) return Response.json({ error: "Course code and title are required." }, { status: 400 }); const course = await Course.create({ code, title, description }); return Response.json({ course: withId(course.toObject()) }, { status: 201 }); }
-  catch { return Response.json({ error: "Could not create course." }, { status: 500 }); }
+  try {
+    await requireAdmin();
+    await connectToDatabase();
+    const body = await request.json();
+    const code = safeText(body.code, 20).toUpperCase();
+    const title = safeText(body.title, 160);
+    const description = safeText(body.description, 500);
+    if (!code || !title) return Response.json({ error: "Course code and title are required." }, { status: 400 });
+    const course = await Course.create({ code, title, description });
+    await notifyAllStudents("admin-course-created", {
+      type: "course_added",
+      title: "New course added",
+      message: `${code} ${title} has been added.`,
+      link: `/courses/${course._id.toString()}`,
+      meta: { courseCode: code, courseTitle: title, courseId: course._id },
+    });
+    return Response.json({ course: withId(course.toObject()) }, { status: 201 });
+  } catch (error) {
+    console.error(`[admin-courses] Could not create course: ${error instanceof Error ? error.name : "unknown error"}`);
+    return Response.json({ error: "Could not create course." }, { status: 500 });
+  }
 }
 
 export async function DELETE(request: Request) {

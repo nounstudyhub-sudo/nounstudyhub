@@ -6,9 +6,9 @@ import { Mail } from 'lucide-react';
 import { normalizeNigerianPhoneDigits } from '@/lib/student-profile';
 
 interface UserProfile {
-  id: string;
   username: string;
   email: string | null;
+  emailVerified: boolean;
   matriculationNumber: string;
   phoneNumber: string | null;
   isActive: boolean;

@@ -1,21 +1,25 @@
 'use client';
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import Link from "next/link";
 import AdminContentManager from "../../admin-content-manager";
 import csvPrompt from "../../question-csv-prompt";
 import { ExitIcon, NotificationCenter, type NotificationItem } from "../../../student-data-views";
 import { getImportErrorMessage } from "@/lib/question-csv";
 import FlaggedQuestionManager from "../../flagged-question-manager";
 import StudyMaterialsOverview, { StudyMaterialsManager } from "../../study-materials-manager";
-import { BookOpen } from "lucide-react";
+import { BookOpen, CalendarDays, CheckCircle2, ChevronRight, ClipboardCheck, FilePlus2, Flag, ListChecks, Plus, Sparkles, Users } from "lucide-react";
 import { useAdminProfile } from "../../admin-role-context";
+import type { LeaderboardPeriod } from "@/lib/leaderboard-period";
+import { getLeaderboardPeriodFromUrl, getServerLeaderboardPeriod, subscribeToLeaderboardPeriod, updateLeaderboardPeriodUrl } from "@/lib/leaderboard-period-client";
 
-type AdminStats = { users: number; courses: number; questions: number; attempts: number; pending: number; flaggedPending: number };
+type AdminStats = { users: number; courses: number; questions: number; attempts: number; pending: number; flaggedPending: number; flaggedAiAudit: number; flaggedStudentReport: number };
 type FlaggedQuestionCounts = { pendingCount: number; dismissedCount: number; deletedCount: number };
 type AdminCourse = { id: string; code: string; title: string; description: string; questionCount: number; materialPdfUrl?: string; summaryPdfUrl?: string };
-type AdminRequest = { request: { id: string; requestText: string; status: string; createdAt: string; userId: string }; user: { username: string } };
+type AdminRequest = { request: { id: string; requestText: string; courseCode?: string | null; courseTitle?: string | null; status: string; createdAt: string; userId: string }; user: { username: string } };
 type AdminUser = { username: string; email: string | null; matriculationNumber: string; phoneNumber: string | null; createdAt: string; isActive: boolean };
 type AdminLeaderboardRow = { username: string; average: number; attempts: number };
+type AdminLeaderboardResponse = { leaderboard: AdminLeaderboardRow[]; range?: { label: string } };
 type AdminSectionData = { users?: AdminUser[]; leaderboard?: AdminLeaderboardRow[]; requests?: AdminRequest[]; warnings?: string[] };
 const adminNav = [{ key: "overview", label: "Dashboard", icon: "▦" }, { key: "users", label: "Users", icon: "◯" }, { key: "leaderboard", label: "Leaderboard", icon: "↗" }, { key: "courses", label: "Courses", icon: "▤" }, { key: "summaries", label: "Summaries", icon: "✦" }, { key: "questions", label: "Questions", icon: "≡" }, { key: "study-materials", label: "Study materials", icon: "▣" }, { key: "flagged-questions", label: "Flagged Questions", icon: "⚑" }, { key: "requests", label: "Requested Courses", icon: "＋" }];
 async function adminFetch(url: string, options?: RequestInit) {
@@ -42,19 +46,18 @@ function isAdminAuthorizationError(error: unknown) {
 
 export default function AdminDashboardPage({ initialSection = "overview", studyMaterialCourseId }: { initialSection?: string; studyMaterialCourseId?: string }) {
   const router = useRouter();
-  const adminProfile = useAdminProfile();
-  const adminLabel = adminProfile.username?.trim() || adminProfile.email || "Admin";
+  const searchParams = useSearchParams();
+  const requestIdToFocus = searchParams.get("requestId");
+  const { profile: adminProfile, displayName: adminLabel } = useAdminProfile();
   const visibleAdminNav = adminProfile.role === "super_admin"
     ? adminNav
     : adminNav.filter((item) => item.key !== "users" && item.key !== "leaderboard");
   const [section, setSection] = useState(initialSection);
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [stats, setStats] = useState<AdminStats>({ users: 0, courses: 0, questions: 0, attempts: 0, pending: 0, flaggedPending: 0 });
+  const [stats, setStats] = useState<AdminStats>({ users: 0, courses: 0, questions: 0, attempts: 0, pending: 0, flaggedPending: 0, flaggedAiAudit: 0, flaggedStudentReport: 0 });
   const [courses, setCourses] = useState<AdminCourse[]>([]);
   const [requests, setRequests] = useState<AdminRequest[]>([]);
   const [recentUsers, setRecentUsers] = useState<{ username: string; matriculationNumber: string; createdAt: string }[]>([]);
-  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
-  const [unreadNotificationCount, setUnreadNotificationCount] = useState(0);
   const [toast, setToast] = useState<{ message: string; type: "error" | "success" } | null>(null);
   const [courseForm, setCourseForm] = useState({ code: "", title: "", description: "" });
   const [importForm, setImportForm] = useState({ courseId: "", year: "2026", csv: "" });
@@ -64,6 +67,8 @@ export default function AdminDashboardPage({ initialSection = "overview", studyM
   const [usersLoadError, setUsersLoadError] = useState("");
   const [userSearch, setUserSearch] = useState("");
   const [leaderboard, setLeaderboard] = useState<AdminLeaderboardRow[]>([]);
+  const [dashboardLoading, setDashboardLoading] = useState(true);
+  const [dashboardError, setDashboardError] = useState("");
 
   const handleRequestError = useCallback((error: unknown, fallback: string) => {
     if (isAdminAuthorizationError(error)) {
@@ -79,14 +84,23 @@ export default function AdminDashboardPage({ initialSection = "overview", studyM
     setSection(nextSection);
   };
   const load = useCallback(async () => {
-    const res = await adminFetch("/api/admin/dashboard");
-    if (!res.ok) throw new Error(res.data.error || "Could not load dashboard data.");
-    setStats(res.data.stats);
-    setRecentUsers(res.data.recentUsers);
-    setRequests(res.data.requests);
-    const cr = await adminFetch("/api/admin/courses");
-    if (!cr.ok) throw new Error(cr.data.error || "Could not load courses.");
-    setCourses(cr.data.courses);
+    setDashboardLoading(true);
+    setDashboardError("");
+    try {
+      const res = await adminFetch("/api/admin/dashboard");
+      if (!res.ok) throw new Error(res.data.error || "Could not load dashboard data.");
+      setStats(res.data.stats);
+      setRecentUsers(res.data.recentUsers);
+      setRequests(res.data.requests);
+      const cr = await adminFetch("/api/admin/courses");
+      if (!cr.ok) throw new Error(cr.data.error || "Could not load courses.");
+      setCourses(cr.data.courses);
+    } catch (error) {
+      setDashboardError(error instanceof Error ? error.message : "Could not load dashboard data.");
+      throw error;
+    } finally {
+      setDashboardLoading(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -108,36 +122,38 @@ export default function AdminDashboardPage({ initialSection = "overview", studyM
       adminFetch("/api/admin/dashboard")
         .then((res) => {
           if (!res.ok) throw new Error(res.data.error || "Could not refresh dashboard data.");
-          if (active) setStats(res.data.stats);
-        })
-        .catch((error) => {
-          if (active) handleRequestError(error, "Could not refresh dashboard data.");
-        });
-    };
-    const refreshNotifications = () => {
-      adminFetch("/api/notifications")
-        .then((res) => {
-          if (!res.ok) throw new Error(res.data.error || "Could not refresh notifications.");
           if (active) {
-            setNotifications(res.data.notifications || []);
-            setUnreadNotificationCount(Number(res.data.unreadCount) || 0);
+            setStats(res.data.stats);
+            setDashboardError("");
           }
         })
         .catch((error) => {
-          if (active) handleRequestError(error, "Could not refresh notifications.");
+          if (active) {
+            setDashboardError(error instanceof Error ? error.message : "Could not refresh dashboard data.");
+            handleRequestError(error, "Could not refresh dashboard data.");
+          }
         });
     };
-
-    refreshNotifications();
+    refreshDashboard();
     const interval = window.setInterval(() => {
       refreshDashboard();
-      refreshNotifications();
     }, 10000);
     return () => {
       active = false;
       window.clearInterval(interval);
     };
   }, [handleRequestError]);
+
+  useEffect(() => {
+    if (!requestIdToFocus || section !== "requests" || !requests.length) return;
+    const timer = window.setTimeout(() => {
+      const requestElement = document.getElementById(`admin-request-${requestIdToFocus}`);
+      requestElement?.scrollIntoView({ behavior: "smooth", block: "center" });
+      requestElement?.classList.add("admin-notification-focus");
+      window.setTimeout(() => requestElement?.classList.remove("admin-notification-focus"), 2400);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [requestIdToFocus, requests, section]);
 
   useEffect(() => {
     let active = true;
@@ -226,16 +242,8 @@ export default function AdminDashboardPage({ initialSection = "overview", studyM
     } catch (error) { handleRequestError(error, `Could not ${status.toLowerCase()} request.`); }
   }
   async function selectNotification(notification: NotificationItem) {
-    try {
-      if (!notification.readAt && !notification.read) {
-        const res = await adminFetch("/api/notifications", { method: "PATCH", body: JSON.stringify({ id: notification.id }) });
-        if (!res.ok) throw new Error(res.data.error || "Could not mark notification as read.");
-        setNotifications((current) => current.map((item) => item.id === notification.id ? res.data.notification : item));
-        setUnreadNotificationCount(Number(res.data.unreadCount) || 0);
-      }
-      if (notification.link) router.push(notification.link);
-    } catch (error) {
-      handleRequestError(error, "Could not open this notification.");
+    if (notification.link?.startsWith("/") && !notification.link.startsWith("//")) {
+      router.push(notification.link);
     }
   }
   async function logout() {
@@ -256,10 +264,21 @@ export default function AdminDashboardPage({ initialSection = "overview", studyM
       <div className="admin-sidebar-bottom"><button onClick={() => notify("Settings are coming soon.")}><span>⚙</span>Settings</button><button onClick={logout}><span>↗</span>Log out</button></div>
     </aside>
     <main className="admin-main">
-      <header className="admin-header"><button className="admin-menu-button" onClick={() => setSidebarOpen(true)} aria-label="Open menu">☰</button><div><span className="admin-breadcrumb">ADMIN / {pageTitle.toUpperCase()}</span><h1>{pageTitle}</h1></div><div className="admin-header-actions"><NotificationCenter variant="admin" notifications={notifications} unreadCountOverride={unreadNotificationCount} onSelect={(notification) => void selectNotification(notification)}/><span className="admin-user-label">{adminLabel}</span><button className="admin-exit-button" aria-label="Log out" title="Log out" onClick={logout}><ExitIcon/></button></div></header>
+      <header className={`admin-header ${section === "flagged-questions" ? "flagged-admin-header" : ""}${section === "overview" ? " dashboard-admin-header" : ""}${section === "questions" ? " questions-admin-header" : ""}`}><button className="admin-menu-button" onClick={() => { setSidebarOpen(true); window.dispatchEvent(new Event("admin-sidebar-open")); }} aria-label="Open menu">☰</button>{section === "flagged-questions" ? <div className="flagged-admin-header-title"><h1>Flagged questions</h1></div> : section === "overview" ? <div className="dashboard-admin-title"><h1>Dashboard</h1></div> : section === "questions" ? <div className="questions-admin-title"><h1>Questions</h1></div> : <div><span className="admin-breadcrumb">ADMIN / {pageTitle.toUpperCase()}</span><h1>{pageTitle}</h1></div>}<div className="admin-header-actions"><NotificationCenter role="admin" onSelect={selectNotification}/><span className="admin-user-label">{adminLabel}</span><button className="admin-exit-button" aria-label="Log out" title="Log out" onClick={logout}><ExitIcon/></button></div></header>
       {toast && <div className={`admin-toast ${toast.type === "error" ? "admin-toast-error" : ""}`} role={toast.type === "error" ? "alert" : "status"}><span aria-hidden="true">{toast.type === "error" ? "!" : "✓"}</span> {toast.message}</div>}
       <div className="admin-content">
-        {section === "overview" && <Overview stats={stats} recentUsers={recentUsers} requests={requests} setSection={changeSection} adminLabel={adminLabel} canViewUsers={adminProfile.role === "super_admin"}/>}
+        {section === "overview" && <Overview
+          stats={stats}
+          recentUsers={recentUsers}
+          requests={requests}
+          setSection={changeSection}
+          adminLabel={adminLabel}
+          canViewUsers={adminProfile.role === "super_admin"}
+          loading={dashboardLoading}
+          error={dashboardError}
+          onRetry={() => void load().catch((error) => handleRequestError(error, "Could not load dashboard data."))}
+          onReviewRequest={(requestId) => router.push(`/admin/requested-courses?requestId=${encodeURIComponent(requestId)}`)}
+        />}
         {section === "courses" && <AdminContentManager section="courses" notify={notify}/>}
         {section === "summaries" && <AdminContentManager section="summaries" notify={notify}/>}
         {section === "questions" && <AdminContentManager section="questions" notify={notify}/>}
@@ -277,17 +296,130 @@ export default function AdminDashboardPage({ initialSection = "overview", studyM
   </div>;
 }
 
-function Overview({ stats, recentUsers, requests, setSection, adminLabel, canViewUsers }: { stats: AdminStats; recentUsers: { username: string; matriculationNumber: string; createdAt: string }[]; requests: AdminRequest[]; setSection: (s: string) => void; adminLabel: string; canViewUsers: boolean }) {
-  const cards = [["Total users", stats.users, "↗ Community growth", "green"], ["Total courses", stats.courses, "Available to students", "blue"], ["Total questions", stats.questions, "Across all banks", "purple"], ["Mock attempts", stats.attempts, "Practice sessions", "orange"]];
-  return <>
-    <div className="admin-welcome"><div><span className="admin-kicker">ADMIN CONSOLE</span><h2>Welcome back {adminLabel}</h2><p>Here’s what’s happening across NounStudyHub today.</p></div><button onClick={() => setSection("courses")}>+ Add course</button></div>
-    <div className="admin-stat-grid">{cards.map(([label, value, note, tone]) => <div className="admin-stat" key={label}><span className={`admin-stat-icon ${tone}`}>{tone === "green" ? "◯" : tone === "blue" ? "▤" : tone === "purple" ? "≡" : "↗"}</span><small>{label}</small><strong>{value}</strong><p>{note}</p></div>)}</div>
-    <div className="admin-overview-grid">
-      {canViewUsers && <div className="admin-panel"><div className="admin-panel-head"><div><h3>Recently registered</h3><p>New students joining the platform.</p></div><button onClick={() => setSection("users")}>View all →</button></div>{recentUsers.length ? recentUsers.map((user) => <div className="admin-list-row" key={user.username}><span className="admin-mini-avatar">{user.username[0]}</span><div><strong>{user.username}</strong><small>{user.matriculationNumber}</small></div><time>{new Date(user.createdAt).toLocaleDateString("en-GB", { day: "2-digit", month: "short" })}</time></div>) : <div className="admin-empty">No students registered yet.</div>}</div>}
-      <div className="admin-panel"><div className="admin-panel-head"><div><h3>Pending requests</h3><p>Course ideas from students.</p></div><button onClick={() => setSection("requests")}>View all →</button></div>{requests.slice(0, 4).map((item) => <div className="admin-request-row" key={item.request.id}><div><strong>{item.request.requestText}</strong><small>by {item.user.username}</small></div><span className={`admin-status ${item.request.status.toLowerCase()}`}>{item.request.status}</span></div>)}{!requests.length && <div className="admin-empty">No course requests yet.</div>}</div>
+function getRequestCourseName(request: AdminRequest["request"]) {
+  const parsed = request.requestText.match(/^([A-Z0-9-]{2,20})\s+(.+)$/i);
+  return {
+    code: request.courseCode?.trim() || parsed?.[1] || request.requestText,
+    title: request.courseTitle?.trim() || parsed?.[2] || "",
+  };
+}
+
+function formatTimeAgo(value: string) {
+  const elapsedMs = Math.max(0, Date.now() - new Date(value).getTime());
+  if (!Number.isFinite(elapsedMs)) return "recently";
+  const minutes = Math.floor(elapsedMs / 60_000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  return `${days}d ago`;
+}
+
+function Overview({ stats, recentUsers, requests, setSection, adminLabel, canViewUsers, loading, error, onRetry, onReviewRequest }: {
+  stats: AdminStats;
+  recentUsers: { username: string; matriculationNumber: string; createdAt: string }[];
+  requests: AdminRequest[];
+  setSection: (s: string) => void;
+  adminLabel: string;
+  canViewUsers: boolean;
+  loading: boolean;
+  error: string;
+  onRetry: () => void;
+  onReviewRequest: (requestId: string) => void;
+}) {
+  const numberFormat = new Intl.NumberFormat("en-US");
+  const pendingRequests = requests.filter((item) => item.request.status === "Pending").slice(0, 3);
+  const resolvedRequests = requests.filter((item) => item.request.status === "Approved" || item.request.status === "Declined").slice(0, 3);
+  const cards = [
+    { label: "Total users", value: stats.users, caption: "Community growth", tone: "green", icon: Users, href: canViewUsers ? "/admin/users" : undefined },
+    { label: "Total courses", value: stats.courses, caption: "Available to students", tone: "blue", icon: BookOpen, href: "/admin/courses" },
+    { label: "Total questions", value: stats.questions, caption: "Across all banks", tone: "purple", icon: ListChecks, href: "/admin/questions" },
+    { label: "Mock attempts", value: stats.attempts, caption: "Practice sessions", tone: "orange", icon: ClipboardCheck },
+  ];
+  const requestSummary = stats.pending ? `${numberFormat.format(stats.pending)} waiting for review` : "All caught up";
+  const flaggedSummary = stats.flaggedPending
+    ? `${numberFormat.format(stats.flaggedPending)} pending (${numberFormat.format(stats.flaggedAiAudit)} AI audit, ${numberFormat.format(stats.flaggedStudentReport)} students)`
+    : "All caught up";
+
+  return <section className="admin-overview-page">
+    <div className="admin-welcome admin-overview-welcome">
+      <div>
+        <span className="admin-kicker">ADMIN CONSOLE</span>
+        <h2>Welcome back, {adminLabel}</h2>
+        <p>Here&apos;s what&apos;s happening across NounStudyHub today.</p>
+      </div>
+      <button type="button" onClick={() => setSection("courses")}><Plus size={16} aria-hidden="true" /> Add course</button>
     </div>
-    <div className="admin-callout"><span>✦</span><div><strong>Question banks are the heart of the platform.</strong><p>Keep course content fresh by importing past questions year by year. Existing years can receive additional questions without creating duplicates.</p></div><button onClick={() => setSection("banks")}>Manage question banks →</button></div>
-  </>;
+
+    {error && <div className="admin-dashboard-error" role="alert"><span>{error}</span><button type="button" onClick={onRetry}>Retry</button></div>}
+
+    <div className="admin-attention-card">
+      <h3>NEEDS ATTENTION</h3>
+      {loading ? <div className="admin-attention-skeletons" aria-label="Loading attention items"><span /><span /></div> : <>
+        <Link className="admin-attention-row" href="/admin/requested-courses">
+          <span className="admin-attention-icon purple"><FilePlus2 size={18} aria-hidden="true" /></span>
+          <span className="admin-attention-copy"><strong>Course requests</strong><small>{requestSummary}</small></span>
+          {stats.pending ? <ChevronRight className="admin-attention-end" size={18} aria-hidden="true" /> : <CheckCircle2 className="admin-attention-end caught-up" size={17} aria-label="All caught up" />}
+        </Link>
+        <Link className="admin-attention-row" href="/admin/flagged-questions">
+          <span className="admin-attention-icon amber"><Flag size={17} aria-hidden="true" /></span>
+          <span className="admin-attention-copy"><strong>Flagged questions</strong><small>{flaggedSummary}</small></span>
+          {stats.flaggedPending ? <ChevronRight className="admin-attention-end" size={18} aria-hidden="true" /> : <CheckCircle2 className="admin-attention-end caught-up" size={17} aria-label="All caught up" />}
+        </Link>
+      </>}
+    </div>
+
+    <div className="admin-stat-grid admin-overview-stat-grid">
+      {loading ? Array.from({ length: 4 }, (_, index) => <div className="admin-stat admin-stat-skeleton" key={index} aria-hidden="true"><span /><i /><i /><i /></div>) : cards.map(({ label, value, caption, tone, icon: Icon, href }) => {
+        const content = <><span className={`admin-stat-icon ${tone}`}><Icon size={18} aria-hidden="true" /></span><small>{label}</small><strong>{numberFormat.format(value)}</strong><p>{caption}</p></>;
+        return href
+          ? <Link className="admin-stat admin-stat-link" href={href} key={label}>{content}</Link>
+          : <div className="admin-stat" key={label}>{content}</div>;
+      })}
+    </div>
+
+    <div className="admin-overview-grid admin-overview-content-grid">
+      {canViewUsers && <div className="admin-panel admin-recent-panel">
+        <div className="admin-panel-head"><div><h3>Recently registered</h3><p>New students joining the platform.</p></div><Link href="/admin/users">View all <span aria-hidden="true">→</span></Link></div>
+        {loading ? <div className="admin-list-skeletons" aria-label="Loading recently registered students">{Array.from({ length: 5 }, (_, index) => <span key={index} />)}</div> : recentUsers.slice(0, 5).map((user) => <div className="admin-list-row admin-recent-row" key={user.username}>
+          <span className="admin-mini-avatar">{user.username[0]?.toUpperCase() ?? "?"}</span>
+          <div><strong>{user.username}</strong><small>{user.matriculationNumber}</small></div>
+          <time>{new Date(user.createdAt).toLocaleDateString("en-GB", { day: "2-digit", month: "short" })}</time>
+        </div>)}
+        {!loading && !recentUsers.length && <div className="admin-empty">No students registered yet.</div>}
+      </div>}
+
+      <div className="admin-panel admin-course-requests-panel">
+        <div className="admin-panel-head"><div><h3>Course requests</h3><p>Review new course ideas from students.</p></div><Link href="/admin/requested-courses">View all <span aria-hidden="true">→</span></Link></div>
+        {loading ? <div className="admin-request-skeletons" aria-label="Loading course requests"><span /><span /></div> : <>
+          {pendingRequests.length ? <div className="admin-pending-request-list">{pendingRequests.map((item) => {
+            const course = getRequestCourseName(item.request);
+            return <div className="admin-pending-request" key={item.request.id}>
+              <div className="admin-pending-request-copy"><strong><span>{course.code}</span>{course.title && <> · {course.title}</>}</strong><small>by {item.user.username} · {formatTimeAgo(item.request.createdAt)}</small></div>
+              <button type="button" onClick={() => onReviewRequest(item.request.id)}><span>Review</span></button>
+            </div>;
+          })}</div> : <div className="admin-requests-caught-up"><CheckCircle2 size={17} aria-hidden="true" /><span>No pending requests. You&apos;re all caught up.</span></div>}
+          {resolvedRequests.length > 0 && <>
+            <h4 className="admin-resolved-label">RECENTLY RESOLVED</h4>
+            <div className="admin-resolved-request-list">{resolvedRequests.map((item) => {
+              const course = getRequestCourseName(item.request);
+              return <div className="admin-resolved-request" key={item.request.id}>
+                <span className="admin-resolved-request-copy"><strong>{course.code}{course.title && ` · ${course.title}`}</strong><small>by {item.user.username}</small></span>
+                <span className={`admin-status ${item.request.status.toLowerCase()}`}>{item.request.status}</span>
+              </div>;
+            })}</div>
+          </>}
+        </>}
+      </div>
+    </div>
+
+    <div className="admin-callout admin-dashboard-callout">
+      <span><Sparkles size={18} aria-hidden="true" /></span>
+      <div><strong>Question banks are the heart of the platform.</strong><p>Keep course content fresh with year-by-year imports.</p></div>
+      <button type="button" onClick={() => setSection("banks")}>Manage question banks <span aria-hidden="true">→</span></button>
+    </div>
+  </section>;
 }
 function CoursesSection({ courses, form, setForm, onCreate, onModules }: { courses: AdminCourse[]; form: { code: string; title: string; description: string }; setForm: (v: { code: string; title: string; description: string }) => void; onCreate: () => void; onModules: (id: string) => void }) { return <><div className="admin-section-intro"><div><h2>Course library</h2><p>Add course-first learning spaces that students can discover instantly.</p></div><button onClick={onCreate}>Create course <span>→</span></button></div><div className="admin-create-form"><div><label>Course code<input value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} placeholder="ECO231"/></label><label>Course title<input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="Micro Economic Theory I"/></label><label>Description<input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="Short course description"/></label></div></div><div className="admin-course-table"><div className="admin-table-head"><span>Course</span><span>Questions</span><span>Content</span><span>Actions</span></div>{courses.map((course) => <div className="admin-table-row" key={course.id}><div><span className="admin-course-mark">{course.code[0]}</span><span><strong>{course.code}</strong><small>{course.title}</small></span></div><span>{course.questionCount}</span><span><span className="admin-content-pill">4 modules</span></span><div><button onClick={() => onModules(course.id)}>Manage modules</button><button>View</button></div></div>)}</div></>; }
 function BanksSection({ courses, form, setForm, onImport, prompt }: { courses: AdminCourse[]; form: { courseId: string; year: string; csv: string }; setForm: (v: { courseId: string; year: string; csv: string }) => void; onImport: () => void; prompt: string }) { const [copied, setCopied] = useState(false); return <><div className="admin-section-intro"><div><h2>Question banks</h2><p>Import valid CSV question sets, year by year. Existing years append safely.</p></div><button onClick={() => document.getElementById("csv-import")?.scrollIntoView()}>+ Add questions</button></div><div className="bank-cards">{courses.map((course) => <div className="bank-card" key={course.id}><span className="admin-course-mark">{course.code[0]}</span><div><strong>{course.code}</strong><small>{course.title}</small></div><b>{course.questionCount} questions</b><span className="bank-years">2023 · 2024 · 2025 · 2026</span></div>)}</div><div id="csv-import" className="import-layout"><div className="admin-panel import-panel"><div className="admin-panel-head"><div><h3>Import CSV questions</h3><p>Validate first, then append to an existing or new year.</p></div><span className="step-badge">01 / 02</span></div><label>Course<select value={form.courseId} onChange={(e) => setForm({ ...form, courseId: e.target.value })}><option value="">Select a course</option>{courses.map((course) => <option key={course.id} value={course.id}>{course.code} · {course.title}</option>)}</select></label><label>Question-bank year<input type="number" value={form.year} onChange={(e) => setForm({ ...form, year: e.target.value })}/></label><label>CSV content<textarea value={form.csv} onChange={(e) => setForm({ ...form, csv: e.target.value })} rows={8} placeholder="question,questionType,optionA,optionB,optionC,optionD,correctAnswer,explanation&#10;…"/></label><button className="admin-primary-button" onClick={onImport}>Validate & import questions <span>→</span></button></div><div className="admin-panel prompt-panel"><div className="admin-panel-head"><div><h3>PDF → CSV prompt</h3><p>Copy this into your preferred AI tool.</p></div><span>AI helper</span></div><pre>{prompt}</pre><button onClick={() => { navigator.clipboard?.writeText(prompt); setCopied(true); setTimeout(() => setCopied(false), 2000); }}>{copied ? "✓ Copied" : "Copy AI prompt"}</button></div></div></>; }
@@ -313,32 +445,64 @@ function RequestsSection({ requests, onUpdate }: { requests: AdminRequest[]; onU
     try { await onUpdate(id, status); }
     finally { setPendingId(null); }
   }
-  return <><div className="admin-section-intro"><div><h2>Requested courses</h2><p>Listen to what students want to study next.</p></div></div><div className="admin-panel admin-requests-table">{requests.map((item) => <div className="admin-request-full" key={item.request.id}><div><strong>{item.request.requestText}</strong><small>{item.user.username} · {new Date(item.request.createdAt).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })}</small></div><span className={`admin-status ${item.request.status.toLowerCase()}`}>{item.request.status}</span><div className="request-actions"><button disabled={pendingId !== null || item.request.status !== "Pending"} onClick={() => void decide(item.request.id, "Approved")}>{pendingId === item.request.id ? "Saving…" : "Approve"}</button><button disabled={pendingId !== null || item.request.status !== "Pending"} onClick={() => void decide(item.request.id, "Declined")}>{pendingId === item.request.id ? "Saving…" : "Decline"}</button></div></div>)}{!requests.length && <div className="admin-empty">No course requests to review.</div>}</div></>;
+  return <><div className="admin-section-intro"><div><h2>Requested courses</h2><p>Listen to what students want to study next.</p></div></div><div className="admin-panel admin-requests-table">{requests.map((item) => <div id={`admin-request-${item.request.id}`} className="admin-request-full" key={item.request.id}><div><strong>{item.request.requestText}</strong><small>{item.user.username} · {new Date(item.request.createdAt).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })}</small></div><span className={`admin-status ${item.request.status.toLowerCase()}`}>{item.request.status}</span><div className="request-actions"><button disabled={pendingId !== null || item.request.status !== "Pending"} onClick={() => void decide(item.request.id, "Approved")}>{pendingId === item.request.id ? "Saving…" : "Approve"}</button><button disabled={pendingId !== null || item.request.status !== "Pending"} onClick={() => void decide(item.request.id, "Declined")}>{pendingId === item.request.id ? "Saving…" : "Decline"}</button></div></div>)}{!requests.length && <div className="admin-empty">No course requests to review.</div>}</div></>;
 }
 function AdminLeaderboard({ rows, onRequestError }: { rows: AdminLeaderboardRow[]; onRequestError: (error: unknown, fallback: string) => void }) {
-  const [period, setPeriod] = useState<"this_month" | "last_month">("this_month");
+  const period = useSyncExternalStore(subscribeToLeaderboardPeriod, getLeaderboardPeriodFromUrl, getServerLeaderboardPeriod);
   const [periodRows, setPeriodRows] = useState(rows);
+  const [rangeLabel, setRangeLabel] = useState("");
+  const [loadedPeriod, setLoadedPeriod] = useState<LeaderboardPeriod | null>(null);
+  const loading = loadedPeriod !== period;
+
+  function choosePeriod(nextPeriod: LeaderboardPeriod) {
+    if (nextPeriod === period) return;
+    updateLeaderboardPeriodUrl(nextPeriod);
+  }
 
   useEffect(() => {
     let active = true;
     adminFetch(`/api/admin/leaderboard?period=${period}`)
       .then((response) => {
         if (!response.ok) throw new Error(response.data.error || "Could not load leaderboard.");
-        if (active) setPeriodRows(response.data.leaderboard);
+        const data = response.data as AdminLeaderboardResponse;
+        if (active) {
+          setPeriodRows(data.leaderboard);
+          setRangeLabel(data.range?.label ?? "");
+        }
       })
-      .catch((error) => { if (active) onRequestError(error, "Could not load leaderboard."); });
+      .catch((error) => { if (active) onRequestError(error, "Could not load leaderboard."); })
+      .finally(() => { if (active) setLoadedPeriod(period); });
     return () => { active = false; };
   }, [onRequestError, period]);
 
   return <>
     <div className="admin-section-intro">
       <div><h2>Platform leaderboard</h2><p>Best-performing students based on a meaningful history of completed mocks.</p></div>
-    <div className="admin-leaderboard-filters"><span className="admin-note-pill">Minimum 2 mocks</span><label><span className="visually-hidden">Leaderboard period</span><select value={period} onChange={(event) => { setPeriodRows([]); setPeriod(event.target.value as typeof period); }}><option value="this_month">This month</option><option value="last_month">Last month</option></select></label></div>
     </div>
-    <div className="admin-panel admin-leader-table">
+    <div className="leaderboard-period-control" role="tablist" aria-label="Leaderboard period">
+      {([["last30", "Last 30 days"], ["prev30", "Previous 30 days"]] as const).map(([value, label]) => <button
+        key={value}
+        type="button"
+        role="tab"
+        aria-selected={period === value}
+        tabIndex={period === value ? 0 : -1}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+            event.preventDefault();
+            choosePeriod(value === "last30" ? "prev30" : "last30");
+          } else if (event.key === "Home" || event.key === "End") {
+            event.preventDefault();
+            choosePeriod(event.key === "Home" ? "last30" : "prev30");
+          }
+        }}
+        onClick={() => choosePeriod(value)}
+      >{label}</button>)}
+    </div>
+    <div className="leaderboard-period-range"><CalendarDays size={14} aria-hidden="true"/>{rangeLabel || "Loading date range…"}</div>
+    <div className={`admin-panel admin-leader-table ${loading ? "leaderboard-loading" : ""}`}>
       <div className="admin-table-head"><span>Rank</span><span>Student</span><span>Average performance</span><span>Completed mocks</span></div>
       {periodRows.map((row, index) => <div className="admin-table-row" key={row.username}><strong className="admin-rank">{String(index + 1).padStart(2, "0")}</strong><div><span className="admin-mini-avatar">{row.username[0]}</span><strong>{row.username}</strong></div><span className="admin-average">{row.average}%</span><span>{row.attempts}</span></div>)}
-      {!periodRows.length && <div className="admin-empty">Leaderboard is forming as students complete more mocks.</div>}
+      {!loading && !periodRows.length && <div className="admin-empty">Leaderboard is forming as students complete more mocks.</div>}
     </div>
   </>;
 }

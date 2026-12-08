@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
+import { getSafeStudentRedirect } from "@/lib/auth/redirect";
 
 export const PENDING_IDENTITY_COOKIE = "nounstudyhub_pending_identity";
 const PENDING_IDENTITY_TTL_SECONDS = 15 * 60;
@@ -9,6 +10,7 @@ export type PendingIdentity =
     kind: "google";
     email: string;
     supabaseUserId: string;
+    redirectTo?: string;
     expiresAt: number;
   }
   | {
@@ -64,6 +66,11 @@ export function verifyPendingIdentityToken(token: string | undefined): PendingId
       || identity.expiresAt <= Date.now()
     ) return null;
     if (identity.kind === "google" && (!identity.supabaseUserId || !identity.email)) return null;
+    if (
+      identity.kind === "google"
+      && identity.redirectTo !== undefined
+      && getSafeStudentRedirect(identity.redirectTo) !== identity.redirectTo
+    ) return null;
     if (identity.kind === "email-link" && (!identity.mongoUserId || !identity.email)) return null;
     return identity;
   } catch {

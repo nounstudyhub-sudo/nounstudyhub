@@ -1,0 +1,187 @@
+.wrapper {
+  position: relative;
+  z-index: 10;
+  width: min(100%, 640px);
+  margin-top: 20px;
+}
+
+.dashboardTopContent {
+  width: 100%;
+}
+
+.searchBar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  box-sizing: border-box;
+  width: 100%;
+  height: 52px;
+  padding: 0 15px;
+  border: 1px solid #dfe9e2;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 4px 14px rgba(19, 32, 25, .07);
+  transition: border-color .15s ease, box-shadow .15s ease;
+}
+
+.searchBar:focus-within {
+  border: 1.5px solid #0f8d5d;
+  box-shadow: 0 0 0 3px rgba(15, 141, 93, .14);
+}
+
+.searchIcon {
+  flex: 0 0 19px;
+  color: #7e8b81;
+}
+
+.searchBar:focus-within .searchIcon {
+  color: #0f8d5d;
+}
+
+.searchBar input {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: #132019;
+  font: inherit;
+  font-size: 16px;
+}
+
+.searchBar input::placeholder {
+  color: #9aa89f;
+  font-size: 15px;
+  font-weight: 400;
+  opacity: 1;
+}
+
+.searchBar input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.clearButton {
+  display: grid;
+  flex: 0 0 28px;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #7e8b81;
+  cursor: pointer;
+}
+
+.clearButton:hover {
+  background: #f0f5f1;
+  color: #132019;
+}
+
+.resultsPanel {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 8px);
+  left: 0;
+  box-sizing: border-box;
+  width: 100%;
+  max-height: 60vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid #dfe9e2;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 12px 30px rgba(19, 32, 25, .14);
+}
+
+.resultsPanel[hidden] {
+  display: none;
+}
+
+.resultRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 9px 14px;
+  border-bottom: 1px solid #eef2ef;
+  color: #132019;
+  text-decoration: none;
+}
+
+.resultRow:hover,
+.resultRow.highlighted {
+  background: #f5faf6;
+}
+
+.resultText {
+  display: block;
+  min-width: 0;
+}
+
+.resultText strong,
+.resultText small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.resultText strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.resultText small {
+  margin-top: 3px;
+  color: #839087;
+  font-size: 12px;
+}
+
+.allResults {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 48px;
+  padding: 0 14px;
+  color: #0f8d5d;
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.allResults:hover,
+.noResults a:hover {
+  color: #0b6e48;
+  background: #f5faf6;
+}
+
+.noResults {
+  padding: 16px 14px;
+}
+
+.noResults p {
+  margin: 0 0 10px;
+  color: #5b6b62;
+  font-size: 13px;
+}
+
+.noResults a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  color: #0f8d5d;
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+@media (max-width: 480px) {
+  .wrapper {
+    width: 100%;
+  }
+}

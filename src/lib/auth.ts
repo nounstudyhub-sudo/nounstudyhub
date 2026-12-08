@@ -7,7 +7,11 @@ import { APP_SESSION_COOKIE, getLegacyCurrentUser } from "@/lib/auth/legacy-sess
 
 const SESSION_DAYS = 30;
 
-export { APP_SESSION_COOKIE, getLegacyCurrentUser } from "@/lib/auth/legacy-session";
+export {
+  APP_SESSION_COOKIE,
+  getLegacyCurrentUser,
+  getLegacyCurrentUserForToken,
+} from "@/lib/auth/legacy-session";
 
 type PublicUser = {
   id: string;
@@ -15,6 +19,7 @@ type PublicUser = {
   matriculationNumber: string;
   phoneNumber: string | null;
   email: string | null;
+  emailVerified: boolean;
   role: string;
   isActive: boolean;
   createdAt: Date;
@@ -50,6 +55,7 @@ export function publicUser(user: UserRecord): PublicUser {
     matriculationNumber: user.matriculationNumber,
     phoneNumber: user.phoneNumber,
     email: user.email ?? null,
+    emailVerified: Boolean(user.emailVerified),
     role: user.role,
     isActive: user.isActive,
     createdAt: user.createdAt,

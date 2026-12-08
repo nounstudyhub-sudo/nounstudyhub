@@ -1,13 +1,13 @@
 import mongoose from "mongoose";
 import { connectToDatabase } from "@/db";
 import { AiUsage, CourseRequest, CourseView, Favorite, MockAnswer, MockAttempt, Notification, Session, StudyChat, StudyProgress, User } from "@/db/models";
-import { clearSession, requireUser, publicUser, safeText } from "@/lib/auth";
+import { clearSession, requireUser, safeText } from "@/lib/auth";
 import { deleteSupabaseAuthUser } from "@/lib/supabase-auth";
 
 export async function GET() {
   try {
     const user = await requireUser();
-    return Response.json({ user: publicUser(user) });
+    return Response.json({ user: profileFields(user) });
   } catch {
     return Response.json({ error: "Please log in." }, { status: 401 });
   }
@@ -25,8 +25,28 @@ export async function PATCH(request: Request) {
     await connectToDatabase();
     const updated = await User.findByIdAndUpdate(user.id, { phoneNumber: phoneNumber ? safeText(phoneNumber, 30) : null }, { new: true }).lean();
     if (!updated) return Response.json({ error: "Please log in." }, { status: 401 });
-    return Response.json({ user: publicUser(updated) });
+    return Response.json({ user: profileFields(updated) });
   } catch { return Response.json({ error: "Please log in." }, { status: 401 }); }
+}
+
+function profileFields(user: {
+  username: string;
+  email?: string;
+  emailVerified?: boolean;
+  matriculationNumber: string;
+  phoneNumber: string | null;
+  isActive: boolean;
+  createdAt: Date;
+}) {
+  return {
+    username: user.username,
+    email: user.email ?? null,
+    emailVerified: Boolean(user.emailVerified),
+    matriculationNumber: user.matriculationNumber,
+    phoneNumber: user.phoneNumber,
+    isActive: user.isActive,
+    createdAt: user.createdAt,
+  };
 }
 
 export async function DELETE() {

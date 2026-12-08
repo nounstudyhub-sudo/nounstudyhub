@@ -1,8 +1,9 @@
 import mongoose from "mongoose";
 import { connectToDatabase } from "@/db";
-import { Course, FlaggedQuestion, Notification, Question, QuestionBank, objectIdOrNull, withId } from "@/db/models";
+import { Course, FlaggedQuestion, Question, QuestionBank, idString, objectIdOrNull, withId } from "@/db/models";
 import { requireUser, safeText } from "@/lib/auth";
 import { processFlagAudit } from "@/lib/flag-question-audit";
+import { createNotification } from "@/lib/notifications";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -50,15 +51,6 @@ export async function POST(request: Request) {
           status: "raw_student_flag",
           origin: "RAW_FALLBACK",
         }], { session });
-        await Notification.create([{
-          userId: null,
-          type: "QUESTION_FLAGGED",
-          title: "New Flagged Question",
-          message: `${user.username} flagged a question in ${course.code} (${bank.year}).`,
-          link: "/admin/flagged-questions",
-          read: false,
-          readAt: null,
-        }], { session });
         responseFlag.value = withId(flag.toObject());
       });
     } catch (error) {
@@ -72,6 +64,21 @@ export async function POST(request: Request) {
     }
     const createdFlag = responseFlag.value;
     if (!createdFlag) throw new Error("Flag submission transaction did not commit.");
+    await createNotification("mock-flag", {
+      recipientType: "admin",
+      recipientId: null,
+      type: "question_flagged",
+      title: "New flagged question",
+      message: `${user.username} flagged a question in ${course.code} (${bank.year}).`,
+      link: `/admin/flagged-questions?flagId=${createdFlag.id}`,
+      meta: {
+        flagId: createdFlag.id,
+        questionId: idString(questionObjectId),
+        courseId: idString(courseObjectId),
+        courseCode: course.code,
+        reporterId: user._id,
+      },
+    });
     let processedFlag = createdFlag;
     try {
       const audited = await processFlagAudit(createdFlag.id);

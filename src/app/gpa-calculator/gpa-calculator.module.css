@@ -1,0 +1,144 @@
+.page {
+  position: relative;
+  z-index: 0;
+  isolation: isolate;
+  width: 100%;
+  max-width: 720px;
+  min-height: calc(100vh - 181px);
+  margin: 0 auto;
+  color: #1c2a22;
+  font-family: var(--font-sans);
+}
+.page::before { position: absolute; z-index: -1; top: -39px; bottom: -70px; left: 50%; width: calc(100vw - 226px); transform: translateX(-50%); background: #f6f8f6; content: ""; }
+
+.heading { margin: 0 0 22px; }
+.heading h1 { margin: 0 0 8px; color: #1c2a22; font-family: var(--font-display); font-size: 32px; font-weight: 700; line-height: 1.12; }
+.heading p { max-width: 570px; margin: 0; color: #5b6560; font-size: 15px; line-height: 1.55; }
+
+.hero {
+  margin-bottom: 16px;
+  padding: 20px;
+  border-radius: 28px;
+  background: linear-gradient(135deg, #22513a, #2f6a4c);
+  color: #fff;
+  box-shadow: 0 12px 30px rgba(31, 90, 56, .12);
+}
+.heroTop { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: #cfe5d8; font-size: 16px; }
+.standing { max-width: 65%; padding: 10px 14px; border-radius: 12px; background: rgba(255,255,255,.14); color: #fff; font-size: 14px; font-weight: 700; text-align: center; }
+.cgpa { margin-top: 6px; color: #fff; font-family: var(--font-display); font-size: 64px; font-weight: 700; line-height: 1.05; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
+.chart { display: flex; height: 118px; align-items: flex-end; gap: 12px; margin-top: 13px; padding: 0 1px; }
+.chartColumn { display: flex; min-width: 0; flex: 1 1 0; height: 100%; flex-direction: column; align-items: center; justify-content: flex-end; gap: 4px; }
+.chartValue { color: #e4f0e9; font-size: 10px; font-weight: 700; }
+.chartBar { display: block; width: 100%; max-width: 100%; min-height: 12px; border-radius: 10px 10px 5px 5px; background: #fff; }
+.chartColumn:last-child .chartBar { background: #95d7ac; }
+.chartColumn small { width: 100%; overflow: hidden; color: #cfe5d8; font-size: 9px; text-align: center; text-overflow: ellipsis; white-space: nowrap; }
+.stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 17px; }
+.stats > div { min-width: 0; padding: 12px; border-radius: 16px; background: rgba(255,255,255,.1); }
+.stats > div > span { display: block; color: #cfe5d8; font-size: 14px; }
+.stats strong { display: block; margin-top: 5px; color: #fff; font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.stats strong.lastGpa { color: #95d7ac; }
+.stats strong.lower { color: #f2c9a0; }
+.heroSkeleton { display: grid; min-height: 250px; align-content: start; gap: 17px; }
+.heroSkeleton > span, .heroSkeleton > strong, .heroSkeleton > div { display: block; border-radius: 12px; background: rgba(255,255,255,.14); animation: shimmer 1.4s ease-in-out infinite alternate; }
+.heroSkeleton > span { width: 55%; height: 24px; }
+.heroSkeleton > strong { width: 45%; height: 65px; }
+.heroSkeleton > div { width: 100%; height: 64px; }
+
+.card { min-width: 0; margin-bottom: 14px; padding: 18px; border: 1.5px solid #e3e8e5; border-radius: 18px; background: #fff; }
+.cardHeading, .resultsHeading, .savedHeading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.cardHeading h2, .resultsHeading h2, .savedHeading h2 { margin: 0; color: #24432f; font-size: 18px; font-weight: 750; letter-spacing: -.025em; }
+.cardHeading p { margin: 4px 0 0; color: #5b6560; font-size: 12px; line-height: 1.45; }
+.cancelEdit { min-height: 44px; padding: 0 10px; border: 1px solid #9fd1b0; border-radius: 10px; background: #fff; color: #1f5a38; font-size: 12px; font-weight: 700; }
+.semesterLabel, .pickerWrap > label, .courseFields label, .fieldLabel { display: block; margin-bottom: 6px; color: #45554b; font-size: 12px; font-weight: 700; }
+.semesterLabel { margin-top: 16px; }
+.textInput, .selectWrap select { width: 100%; height: 46px; min-width: 0; padding: 0 12px; border: 1.5px solid #e3e8e5; border-radius: 11px; outline: none; background: #fff; color: #1c2a22; font: inherit; font-size: 14px; }
+.textInput::placeholder { color: #98a39c; }
+.textInput:focus, .selectWrap:focus-within { border-color: #2f7a50; box-shadow: 0 0 0 3px rgba(47,122,80,.12); }
+.courseRows { display: grid; gap: 10px; margin-top: 13px; }
+.courseRow { min-width: 0; padding: 12px; border: 1.5px solid #e3e8e5; border-radius: 14px; background: #fbfcfb; }
+.courseTop { display: flex; min-width: 0; align-items: flex-end; gap: 8px; }
+.pickerWrap { position: relative; min-width: 0; flex: 1; }
+.pickerWrap .textInput { text-overflow: ellipsis; }
+.removeCourse { display: grid; width: 44px; height: 46px; flex: 0 0 44px; place-items: center; border: 1px solid #e6c9c9; border-radius: 11px; background: #fffafa; color: #a44f4f; }
+.courseOptions { position: absolute; z-index: 20; top: calc(100% + 5px); right: 0; left: 0; max-height: 250px; overflow-y: auto; padding: 5px; border: 1px solid #dfe7e1; border-radius: 12px; background: #fff; box-shadow: 0 12px 30px rgba(25,55,37,.14); }
+.courseOptions button { display: flex; width: 100%; min-height: 44px; align-items: center; gap: 10px; padding: 8px 10px; border: 0; border-radius: 8px; background: #fff; color: #1c2a22; text-align: left; }
+.courseOptions button:hover, .courseOptions button[aria-selected="true"] { background: #e6f4ea; }
+.courseOptions button strong { flex: 0 0 auto; color: #1f5a38; font-size: 12px; }
+.courseOptions button span { overflow: hidden; color: #5b6560; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.courseOptions p { margin: 0; padding: 12px; color: #5b6560; font-size: 12px; }
+.courseFields { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr) minmax(0,1fr); gap: 8px; margin-top: 11px; }
+.courseFields > div { min-width: 0; }
+.selectWrap { position: relative; height: 46px; border: 1.5px solid #e3e8e5; border-radius: 11px; background: #fff; }
+.selectWrap select { height: 100%; padding-right: 25px; appearance: none; font-size: 12px; }
+.selectWrap > svg { position: absolute; top: 16px; right: 8px; pointer-events: none; color: #718078; }
+.courseFields .textInput { padding: 0 7px; font-size: 13px; }
+.fieldLabel { min-height: 15px; }
+.gradeBadge { display: flex; min-height: 46px; align-items: center; justify-content: center; padding: 0 4px; border: 1px solid #9fd1b0; border-radius: 11px; background: #e6f4ea; color: #1f5a38; font-size: 12px; font-weight: 800; white-space: nowrap; }
+.rowError { margin: 7px 0 0; color: #a84646; font-size: 11px; line-height: 1.4; }
+.addCourse { display: flex; width: 100%; min-height: 48px; align-items: center; justify-content: center; gap: 8px; margin-top: 11px; border: 1px solid #9fd1b0; border-radius: 12px; background: #fff; color: #1f5a38; font-size: 14px; font-weight: 700; }
+.addCourse:hover, .cancelEdit:hover { background: #f2faf4; }
+.resultsHeading { align-items: baseline; margin-bottom: 13px; }
+.resultsHeading > span, .savedHeading > span { color: #76827b; font-size: 11px; }
+.resultTiles { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px; }
+.resultTiles > div { min-width: 0; padding: 12px; border-radius: 12px; background: #f1f3f2; }
+.resultTiles span, .newCgpa > div > span { display: block; color: #5b6560; font-size: 12px; font-weight: 800; letter-spacing: .04em; }
+.resultTiles strong { display: block; margin-top: 4px; color: #1c2a22; font-family: var(--font-display); font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.newCgpa { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; padding: 13px; border: 1px solid #9fd1b0; border-radius: 13px; background: #e6f4ea; }
+.newCgpa > div { min-width: 0; }
+.newCgpa > div > span { color: #1f5a38; }
+.newCgpa strong { display: block; margin-top: 2px; color: #1f5a38; font-family: var(--font-display); font-size: 36px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.newCgpa p { margin: 0; color: #1f5a38; font-size: 12px; font-weight: 700; text-align: right; white-space: nowrap; }
+.saveButton { width: 100%; min-height: 48px; margin-top: 13px; border: 0; border-radius: 12px; background: #2f7a50; color: #fff; font-size: 14px; font-weight: 800; }
+.saveButton:hover:not(:disabled) { background: #1f5a38; }
+.saveButton:disabled { cursor: not-allowed; opacity: .48; }
+.errorMessage, .successMessage { display: flex; align-items: center; gap: 7px; margin: 10px 0 0; font-size: 12px; line-height: 1.4; }
+.errorMessage { color: #9d3f3f; }
+.successMessage { color: #1f5a38; }
+
+.savedHeading { align-items: center; margin-bottom: 8px; }
+.savedList { border-top: 1px solid #e3e8e5; }
+.savedRow { display: flex; min-height: 72px; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid #e3e8e5; }
+.savedInfo { display: flex; min-width: 0; flex-direction: column; gap: 4px; }
+.savedInfo strong { overflow-wrap: anywhere; color: #1c2a22; font-size: 14px; font-weight: 750; }
+.savedInfo > span { color: #5b6560; font-size: 13px; }
+.savedActions { display: flex; flex: 0 0 auto; flex-direction: column; align-items: flex-end; gap: 2px; }
+.savedGpa { color: #1f5a38; font-family: var(--font-display); font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.savedActions > div { display: flex; align-items: center; gap: 3px; color: #87928b; }
+.savedActions button { display: inline-flex; min-height: 44px; align-items: center; justify-content: center; gap: 4px; padding: 0 4px; border: 0; background: transparent; color: #1f5a38; font-size: 11px; font-weight: 700; }
+.savedActions button:last-child { color: #9d4c4c; }
+.savedActions button:disabled { opacity: .55; }
+.emptyState { margin: 0; padding: 18px 0 4px; color: #5b6560; font-size: 13px; line-height: 1.5; }
+.savedSkeleton { display: grid; gap: 12px; }
+.savedSkeleton i { display: block; height: 54px; border-radius: 9px; background: linear-gradient(90deg, #f1f3f2, #fafbfa, #f1f3f2); background-size: 200% 100%; animation: shimmer 1.4s ease-in-out infinite alternate; }
+.error { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; padding: 12px; border: 1px solid #eccaca; border-radius: 12px; background: #fff7f7; color: #8e3f3f; font-size: 12px; line-height: 1.4; }
+.error button { min-height: 44px; padding: 0 10px; border: 1px solid #e6c9c9; border-radius: 9px; background: #fff; color: #8e3f3f; font-weight: 700; }
+
+@keyframes shimmer { to { opacity: .55; } }
+:global(.student-sidebar nav button.gpa-calculator-nav) { min-height: 44px; }
+
+@media (max-width: 480px) {
+  .heading { margin-bottom: 17px; }
+  .card { padding: 15px; }
+  .hero { padding: 18px; border-radius: 24px; }
+  .heroTop { align-items: flex-start; font-size: 14px; }
+  .standing { padding: 9px 10px; font-size: 12px; }
+  .cgpa { font-size: 60px; }
+  .stats { gap: 7px; }
+  .stats > div { padding: 10px 8px; }
+  .stats > div > span { font-size: 12px; }
+  .stats strong { font-size: 19px; }
+  .courseRow { padding: 10px; }
+  .courseFields { gap: 6px; }
+  .courseFields label, .fieldLabel { font-size: 11px; }
+  .newCgpa { align-items: flex-end; }
+  .newCgpa strong { font-size: 32px; }
+  .newCgpa p { max-width: 48%; font-size: 11px; white-space: normal; }
+  .savedRow { gap: 6px; }
+}
+@media (max-width: 980px) {
+  .page::before { width: calc(100vw - 210px); }
+}
+@media (max-width: 720px) {
+  .page { min-height: calc(100vh - 160px); }
+  .page::before { width: 100vw; top: -28px; }
+}

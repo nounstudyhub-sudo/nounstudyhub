@@ -2,7 +2,9 @@ import { NextResponse } from "next/server";
 import { connectToDatabase } from "@/db";
 import { User } from "@/db/models";
 import { createSession, safeText, verifyPassword } from "@/lib/auth";
+import { createNotification } from "@/lib/notifications";
 import { getPendingIdentity, PENDING_IDENTITY_COOKIE, pendingIdentityCookieOptions } from "@/lib/auth/pending-identity";
+import { getStudentRedirect } from "@/lib/auth/redirect";
 import { normalizeMatriculationNumber, normalizeNigerianPhoneDigits } from "@/lib/student-profile";
 
 export async function GET() {
@@ -65,6 +67,7 @@ export async function POST(request: Request) {
     }
 
     let user = existingByIdentity;
+    let createdNewUser = false;
     if (!user && existingByMatric) {
       if (!existingByMatric.isActive || existingByMatric.role !== "student") {
         return Response.json({ error: "That account is not available for student sign-in." }, { status: 403 });
@@ -111,6 +114,7 @@ export async function POST(request: Request) {
         matriculationNumber,
         phoneNumber: phoneDigits ? `+234-${phoneDigits}` : null,
       });
+      createdNewUser = true;
     } else {
       user.email = email;
       user.emailVerified = true;
@@ -119,8 +123,23 @@ export async function POST(request: Request) {
       await user.save();
     }
 
+    if (createdNewUser) {
+      await createNotification("google-onboarding", {
+        recipientType: "admin",
+        recipientId: null,
+        type: "user_joined",
+        title: "New student joined",
+        message: `New student registered: ${user.username}`,
+        link: "/admin/users",
+        meta: { studentId: user._id, username: user.username },
+      });
+    }
+
     await createSession(user._id.toString());
-    const response = NextResponse.json({ profileComplete: true, redirectTo: "/dashboard" }, {
+    const response = NextResponse.json({
+      profileComplete: true,
+      redirectTo: getStudentRedirect(identity.redirectTo),
+    }, {
       headers: { "Cache-Control": "no-store" },
     });
     response.cookies.set(PENDING_IDENTITY_COOKIE, "", {

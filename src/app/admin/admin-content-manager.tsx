@@ -1,8 +1,10 @@
 'use client';
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { BookOpen, ChevronDown, ChevronRight, ListChecks, Search, Upload, X } from "lucide-react";
 import "./admin-content.css";
 import { TrashIcon } from "../student-data-views";
 import csvPrompt from "./question-csv-prompt";
@@ -27,6 +29,8 @@ async function adminRequest(url: string, options?: RequestInit) {
 
 export default function AdminContentManager({ section, notify }: { section: Section; notify: (message: string) => void }) {
   const [courses, setCourses] = useState<Course[]>([]);
+  const [courseListLoading, setCourseListLoading] = useState(true);
+  const [courseListError, setCourseListError] = useState("");
   const [search, setSearch] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [selectedCourse, setSelectedCourse] = useState<Course | null>(null);
@@ -54,8 +58,23 @@ export default function AdminContentManager({ section, notify }: { section: Sect
   async function refreshCourses() {
     const data = await adminRequest("/api/admin/courses");
     setCourses(data.courses);
+    setCourseListError("");
     setSelectedCourse((current) => current ? data.courses.find((course: Course) => course.id === current.id) ?? current : current);
   }
+
+  const loadCourseList = useCallback(async () => {
+    setCourseListLoading(true);
+    setCourseListError("");
+    try {
+      const data = await adminRequest("/api/admin/courses");
+      setCourses(data.courses);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Could not load courses.";
+      setCourseListError(message);
+    } finally {
+      setCourseListLoading(false);
+    }
+  }, []);
 
   async function refreshAfterSave(message: string, refresh: () => Promise<void>) {
     try {
@@ -76,12 +95,10 @@ export default function AdminContentManager({ section, notify }: { section: Sect
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      adminRequest("/api/admin/courses")
-        .then((data) => setCourses(data.courses))
-        .catch((error) => notify(error instanceof Error ? error.message : "Could not load courses."));
+      void loadCourseList();
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [notify]);
+  }, [loadCourseList]);
 
   const sortedCourses = useMemo(() => [...courses].sort((a, b) => `${a.code} ${a.title}`.localeCompare(`${b.code} ${b.title}`)), [courses]);
   const matchingCourses = useMemo(() => {
@@ -283,9 +300,17 @@ export default function AdminContentManager({ section, notify }: { section: Sect
   return <section className="admin-content-manager" aria-busy={saving}>
     {saving && <div className="admin-saving-status" role="status">Saving changes…</div>}
     <fieldset className="admin-manager-fieldset" disabled={saving}>
-    {!selectedCourse ? <>
+    {!selectedCourse ? section === "questions" ? <QuestionCourseList
+      courses={courses}
+      loading={courseListLoading}
+      error={courseListError}
+      search={search}
+      onSearchChange={setSearch}
+      onOpen={(course) => void openCourse(course)}
+      onRetry={() => void loadCourseList()}
+    /> : <>
       <div className="admin-section-intro admin-manager-heading">
-        <div><h2>{heading}</h2><p>{section === "courses" ? "Browse course content and manage the study catalogue." : section === "summaries" ? "Choose a course to organise its modules and study units." : "Choose a course to manage its past-question years."}</p></div>
+        <div><h2>{heading}</h2><p>{section === "courses" ? "Browse course content and manage the study catalogue." : "Choose a course to organise its modules and study units."}</p></div>
         {section === "courses" && <button onClick={() => setShowCourseForm((value) => !value)}>{showCourseForm ? "Cancel" : "+ Add Course"}</button>}
       </div>
       <div className="admin-course-picker">
@@ -367,5 +392,157 @@ export default function AdminContentManager({ section, notify }: { section: Sect
         </div>
       </section>
     </div>}
+  </section>;
+}
+
+type QuestionCourseFilter = "all" | "has-questions" | "empty";
+type QuestionCourseSort = "az" | "most" | "fewest";
+
+function normalizeQuestionCourseSearch(value: string) {
+  return value.toLowerCase().replace(/_/g, "").replace(/\s+/g, " ").trim();
+}
+
+function QuestionCourseList({ courses, loading, error, search, onSearchChange, onOpen, onRetry }: {
+  courses: Course[];
+  loading: boolean;
+  error: string;
+  search: string;
+  onSearchChange: (value: string) => void;
+  onOpen: (course: Course) => void;
+  onRetry: () => void;
+}) {
+  const [filter, setFilter] = useState<QuestionCourseFilter>("all");
+  const [sort, setSort] = useState<QuestionCourseSort>("az");
+  const [sortOpen, setSortOpen] = useState(false);
+  const sortMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    function closeSortMenu(event: PointerEvent) {
+      if (event.target instanceof Node && !sortMenuRef.current?.contains(event.target)) setSortOpen(false);
+    }
+    function closeSortMenuOnEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") setSortOpen(false);
+    }
+    document.addEventListener("pointerdown", closeSortMenu);
+    document.addEventListener("keydown", closeSortMenuOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeSortMenu);
+      document.removeEventListener("keydown", closeSortMenuOnEscape);
+    };
+  }, []);
+
+  const numberFormat = new Intl.NumberFormat("en-US");
+  const normalizedSearch = normalizeQuestionCourseSearch(search);
+  const matchingSearch = courses.filter((course) => !normalizedSearch
+    || normalizeQuestionCourseSearch(`${course.code} ${course.title}`).includes(normalizedSearch));
+  const hasQuestionsCount = matchingSearch.filter((course) => course.questionCount > 0).length;
+  const emptyCount = matchingSearch.length - hasQuestionsCount;
+  const filteredCourses = matchingSearch.filter((course) => filter === "all"
+    || (filter === "has-questions" ? course.questionCount > 0 : course.questionCount === 0));
+  const alphabetical = (first: Course, second: Course) => `${first.code} ${first.title}`.localeCompare(`${second.code} ${second.title}`);
+  const displayedCourses = [...filteredCourses].sort((first, second) => {
+    if (sort === "most") return second.questionCount - first.questionCount || alphabetical(first, second);
+    if (sort === "fewest") return first.questionCount - second.questionCount || alphabetical(first, second);
+    return alphabetical(first, second);
+  });
+  const totalQuestions = courses.reduce((total, course) => total + course.questionCount, 0);
+  const sortLabels: Record<QuestionCourseSort, string> = { az: "A–Z", most: "Most questions", fewest: "Fewest questions" };
+  const filterOptions: { key: QuestionCourseFilter; label: string; count: number }[] = [
+    { key: "all", label: "All", count: matchingSearch.length },
+    { key: "has-questions", label: "Has questions", count: hasQuestionsCount },
+    { key: "empty", label: "Empty", count: emptyCount },
+  ];
+
+  function clearFilters() {
+    onSearchChange("");
+    setFilter("all");
+    setSort("az");
+    setSortOpen(false);
+  }
+
+  return <section className="admin-question-course-list" aria-busy={loading}>
+    <header className="admin-question-list-heading">
+      <span className="admin-question-eyebrow">ADMIN / QUESTIONS</span>
+      <h2>Questions</h2>
+      <p>Choose a course to manage its past-question years.</p>
+    </header>
+
+    <div className="admin-question-summary" aria-label="Course and question totals">
+      <div className="admin-question-summary-tile">
+        <span className="admin-question-summary-icon courses"><BookOpen size={17} aria-hidden="true" /></span>
+        <strong>{numberFormat.format(courses.length)}</strong><small>Courses</small>
+      </div>
+      <div className="admin-question-summary-tile">
+        <span className="admin-question-summary-icon questions"><ListChecks size={17} aria-hidden="true" /></span>
+        <strong>{numberFormat.format(totalQuestions)}</strong><small>Questions</small>
+      </div>
+    </div>
+
+    <div className="admin-question-search-wrap">
+      <Search size={17} className="admin-question-search-icon" aria-hidden="true" />
+      <input type="search" value={search} onChange={(event) => onSearchChange(event.target.value)} placeholder="Search by course code or name" aria-label="Search by course code or name" />
+      {search && <button type="button" className="admin-question-search-clear" onClick={() => onSearchChange("")} aria-label="Clear course search" title="Clear search"><X size={16} aria-hidden="true" /></button>}
+    </div>
+
+    <div className="admin-question-filter-bar">
+      <div className="admin-question-filter-scroll" role="group" aria-label="Filter courses by question availability">
+        {filterOptions.map((option) => <button
+          type="button"
+          key={option.key}
+          className={`admin-question-filter${filter === option.key ? " active" : ""}`}
+          aria-pressed={filter === option.key}
+          onClick={() => setFilter(option.key)}
+        ><span>{option.label} {numberFormat.format(option.count)}</span></button>)}
+      </div>
+      <div className="admin-question-sort" ref={sortMenuRef}>
+        <button type="button" className="admin-question-sort-trigger" aria-haspopup="menu" aria-expanded={sortOpen} onClick={() => setSortOpen((open) => !open)}>
+          {sortLabels[sort]} <ChevronDown size={14} aria-hidden="true" />
+        </button>
+        {sortOpen && <div className="admin-question-sort-menu" role="menu" aria-label="Sort courses">
+          {(["az", "most", "fewest"] as const).map((option) => <button type="button" role="menuitemradio" aria-checked={sort === option} key={option} onClick={() => {
+            setSort(option);
+            setSortOpen(false);
+          }}>{sortLabels[option]}</button>)}
+        </div>}
+      </div>
+    </div>
+
+    {error && <div className="admin-question-list-error" role="alert"><span>{error}</span><button type="button" onClick={onRetry}>Retry</button></div>}
+
+    {loading
+      ? <div className="admin-question-card-grid" role="status" aria-label="Loading courses">{Array.from({ length: 6 }, (_, index) => <div className="admin-question-course-skeleton" key={index} aria-hidden="true"><span /><i /><i /><b /></div>)}</div>
+      : error
+        ? null
+        : displayedCourses.length
+        ? <div className="admin-question-card-grid">{displayedCourses.map((course) => {
+          const isEmpty = course.questionCount === 0;
+          return <Link
+            href="/admin/questions"
+            className={`admin-question-course-card${isEmpty ? " empty" : ""}`}
+            key={course.id}
+            aria-label={`${isEmpty ? "Upload questions for" : "Manage questions for"} ${course.code} ${course.title}`}
+            onClick={(event) => {
+              event.preventDefault();
+              onOpen(course);
+            }}
+          >
+            <span className="admin-question-course-main">
+              <span className="admin-question-course-tile">{course.code.slice(0, 1)}</span>
+              <span className="admin-question-course-heading">
+                <strong>{course.code}</strong>
+                <span>{course.title}</span>
+              </span>
+              <ChevronRight className="admin-question-course-chevron" size={18} aria-hidden="true" />
+            </span>
+            <span className="admin-question-course-footer">
+              {isEmpty
+                ? <><span className="admin-question-empty-pill">No questions yet</span><span className="admin-question-upload-cta"><Upload size={14} aria-hidden="true" />Upload questions</span></>
+                : <span className="admin-question-count-pill"><ListChecks size={13} aria-hidden="true" />{numberFormat.format(course.questionCount)} questions</span>}
+            </span>
+          </Link>;
+        })}</div>
+        : <div className="admin-question-no-results">
+            {courses.length ? <><p>No courses match your search</p><button type="button" onClick={clearFilters}>Clear filters</button></> : <p>No courses are available yet.</p>}
+          </div>}
   </section>;
 }

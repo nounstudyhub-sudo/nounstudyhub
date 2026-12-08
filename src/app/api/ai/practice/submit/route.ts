@@ -1,7 +1,8 @@
 import mongoose from "mongoose";
 import { connectToDatabase } from "@/db";
-import { Course, MockAnswer, MockAttempt, Notification, idString, objectIdOrNull, withId } from "@/db/models";
+import { Course, MockAnswer, MockAttempt, idString, objectIdOrNull, withId } from "@/db/models";
 import { requireUser } from "@/lib/auth";
+import { createNotification } from "@/lib/notifications";
 
 export async function POST(request: Request) {
   try {
@@ -102,12 +103,23 @@ export async function POST(request: Request) {
     };
     if (newlySubmitted) {
       const course = await Course.findById(result.courseId).select("code").lean();
-      await Notification.create({
-        userId: null,
-        type: "admin",
+      await createNotification("ai-practice-submit", {
+        recipientType: "admin",
+        recipientId: null,
+        type: "mock_submitted",
+        title: "AI practice submitted",
         message: `${user.username} completed an AI practice set of ${result.totalQuestions} ${course?.code ?? "course"} questions with ${result.percentage}%.`,
         link: "/admin/dashboard",
-      }).catch(() => undefined);
+        meta: {
+          studentId: user._id,
+          username: user.username,
+          courseId: result.courseId,
+          courseCode: course?.code ?? null,
+          attemptId: result.id,
+          score: result.percentage,
+          attemptType: "AI_PRACTICE",
+        },
+      });
     }
 
     return Response.json({ result: {

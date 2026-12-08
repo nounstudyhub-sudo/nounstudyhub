@@ -25,7 +25,11 @@ async function listFlaggedQuestions() {
         userId: ({ _id: unknown; username: string; matriculationNumber: string } | null);
         status: string;
         origin?: "AI_ANALYZED" | "RAW_FALLBACK";
-        aiProvider?: "gemini" | "openrouter" | null;
+        aiProvider?: "groq" | "gemini" | "openrouter" | null;
+        aiPriority?: number | null;
+        attempts?: { provider: "groq" | "openrouter" | "gemini"; ok: boolean; error?: string | null }[];
+        resolvedAt?: Date | null;
+        resolvedBy?: string | null;
         aiProposal?: {
           question?: string | null;
           questionType?: string | null;
@@ -48,9 +52,13 @@ async function listFlaggedQuestions() {
         status: populated.status,
         origin: populated.origin ?? "RAW_FALLBACK",
         aiProvider: populated.aiProvider ?? null,
+        aiPriority: populated.aiPriority ?? null,
+        attempts: populated.attempts ?? [],
         aiProposal: populated.aiProposal ?? null,
         reason: populated.reason,
         createdAt: populated.createdAt,
+        resolvedAt: populated.resolvedAt ?? null,
+        resolvedBy: populated.resolvedBy ?? null,
       };
     });
     return Response.json({ flaggedQuestions, pendingCount, dismissedCount, deletedCount });

@@ -1,9 +1,27 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { usePathname } from "next/navigation";
+import Link from "next/link";
+import {
+  Bell,
+  BookOpen,
+  Check,
+  CheckCheck,
+  ClipboardCheck,
+  FilePlus2,
+  Flag,
+  Sparkles,
+  Trash2,
+  Trophy,
+  UserPlus,
+  X,
+} from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { StudyMaterialActions, type CourseStudyMaterials } from "./study-material-actions";
+import DashboardCourseSearch from "./dashboard-course-search";
+import searchStyles from "./dashboard-course-search.module.css";
 import { normalizeStudyMarkdown } from "@/lib/markdown-headings";
 
 type Course = CourseStudyMaterials & { id: string; code: string; title: string; description: string; questionCount: number };
@@ -25,8 +43,9 @@ function CourseIcon({ code }: { code: string }) {
   return <span className="attempt-course-icon">{code[0] || "C"}</span>;
 }
 
-export function StudentDashboard({ user, onView, onCourse, onViewAll, onAttempt, savedCount }: {
+export function StudentDashboard({ user, courses, onView, onCourse, onViewAll, onAttempt, savedCount }: {
   user: { username: string };
+  courses: Course[];
   onView: (view: "courses" | "saved" | "history") => void;
   onCourse: (course: Course) => void;
   onViewAll: () => void;
@@ -46,7 +65,7 @@ export function StudentDashboard({ user, onView, onCourse, onViewAll, onAttempt,
   const active = data?.continueStudying;
   const today = new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
   return <div className="dashboard-page">
-    <div className="dashboard-top"><div><p className="date-line">{today}</p><h1>Welcome back, {user.username} <span className="wave">✦</span></h1><p className="heading-muted">Ready for a little progress today?</p></div><button className="button button-secondary" onClick={() => onView("courses")}><span aria-hidden="true">⌕</span> Find a course</button></div>
+    <div className="dashboard-top"><div className={searchStyles.dashboardTopContent}><p className="date-line">{today}</p><h1>Welcome back, {user.username} <span className="wave">✦</span></h1><p className="heading-muted">Ready for a little progress today?</p><DashboardCourseSearch courses={courses}/></div></div>
     {error && <p className="form-error" role="alert">{error}</p>}
     <div className="metric-grid">
       <div className="metric-card"><div className="metric-icon green">✓</div><div><span>Mocks completed</span><strong>{data?.metrics.mocksCompleted ?? "—"}</strong><small>Submitted mock exams</small></div></div>
@@ -225,7 +244,7 @@ export function StudentCourseContent({
 type CourseRequest = { id: string; requestText: string; courseCode?: string; courseTitle?: string; status: string; createdAt: string };
 type CourseMatch = { id: string; code: string; title: string };
 
-type ProfileIconName = "user" | "id" | "calendar" | "phone" | "lock" | "clock" | "check" | "bell" | "chevron";
+type ProfileIconName = "user" | "id" | "calendar" | "phone" | "mail" | "lock" | "clock" | "check" | "bell" | "chevron";
 
 function ProfileIcon({ name, size = 18 }: { name: ProfileIconName; size?: number }) {
   const icons = {
@@ -233,6 +252,7 @@ function ProfileIcon({ name, size = 18 }: { name: ProfileIconName; size?: number
     id: <><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8" cy="10" r="1.6"/><path d="M5.8 15a2.4 2.4 0 0 1 4.4 0M13 10h5M13 14h5"/></>,
     calendar: <><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></>,
     phone: <path d="M7 3h3l1.5 4-2 1.5a14 14 0 0 0 6 6l1.5-2 4 1.5v3c0 1-1 2-2 2C10 19 5 14 5 5c0-1 1-2 2-2Z"/>,
+    mail: <><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></>,
     lock: <><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 1 1 8 0v3M12 14v3"/></>,
     clock: <><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></>,
     check: <><circle cx="12" cy="12" r="9"/><path d="m8 12 2.5 2.5L16 9"/></>,
@@ -332,7 +352,7 @@ export function StudentRequests({ onBack }: { onBack: () => void }) {
 }
 
 export function StudentProfile({ user, onSave, onDelete, onViewActivity }: {
-  user: { username: string; matriculationNumber: string; phoneNumber: string | null; createdAt: string; isActive: boolean };
+  user: { username: string; matriculationNumber: string; phoneNumber: string | null; email?: string | null; emailVerified?: boolean; createdAt: string; isActive: boolean };
   onSave: (phone: string) => Promise<void>;
   onDelete: () => void;
   onViewActivity: () => void;
@@ -426,6 +446,7 @@ export function StudentProfile({ user, onSave, onDelete, onViewActivity }: {
         <h2 className="student-profile-section-title" id="student-account-heading">Account details</h2>
         <div className="student-account-rows">
           <div className="student-account-row"><div className="student-account-label"><ProfileIcon name="user"/><span>Username</span></div><strong>{user.username}</strong></div>
+          <div className="student-account-row student-email-row"><div className="student-account-label"><ProfileIcon name="mail"/><span>Email address</span></div>{user.email ? <div className="student-email-value"><span>{user.email}</span>{user.emailVerified && <span className="student-email-verified">Verified</span>}</div> : <div className="student-email-value student-email-unlinked"><span>Not linked</span><Link href="/auth/login?linkEmail=1" className="student-link-email">Link email</Link></div>}{!user.email && <small className="student-email-helper">Add an email to log in with Google and recover your account.</small>}</div>
           <div className="student-account-row student-matric-row"><div className="student-account-label"><ProfileIcon name="id"/><span>Matriculation number</span></div><span className="student-account-value">{user.matriculationNumber}</span><small>One account per matriculation number</small></div>
           <div className="student-account-row"><div className="student-account-label"><ProfileIcon name="calendar"/><span>Date joined</span></div><strong>{createdAt.toLocaleDateString("en-GB", { day: "2-digit", month: "long", year: "numeric" })}</strong></div>
           <div className="student-account-row student-phone-row"><div className="student-account-label"><ProfileIcon name="phone"/><span>Phone number <small>Optional</small></span></div><form className="student-phone-inline-form" onSubmit={(event) => { event.preventDefault(); void save(); }}>{editingPhone ? <input aria-label="Phone number" type="tel" autoComplete="tel" value={phone} onChange={(event) => { setPhone(event.target.value); setSaved(false); setError(""); }} placeholder="Add a phone number"/> : <strong>{phone || "+ Add phone number"}</strong>}<button type={editingPhone ? "submit" : "button"} className="student-add-phone" disabled={saving} onClick={() => { if (!editingPhone) { setPhone(user.phoneNumber ?? ""); setEditingPhone(true); setError(""); } }}>{saving ? "Saving…" : editingPhone ? "Save" : "Edit"}</button></form></div>
@@ -474,23 +495,272 @@ export function StudentProfile({ user, onSave, onDelete, onViewActivity }: {
   </div>;
 }
 
-export type NotificationItem = { id: string; type?: string; title?: string | null; message: string; createdAt: string; read?: boolean; readAt: string | null; link?: string | null };
+export type NotificationItem = {
+  id: string;
+  type?: string;
+  title?: string | null;
+  message: string;
+  createdAt: string;
+  isRead?: boolean;
+  read?: boolean;
+  readAt?: string | null;
+  link?: string | null;
+  meta?: Record<string, unknown>;
+};
 
-export function NotificationCenter({ notifications, onSelect, variant, unreadCountOverride }: {
-  notifications: NotificationItem[];
-  onSelect: (notification: NotificationItem) => void;
-  variant: "student" | "admin";
-  unreadCountOverride?: number;
+function notificationTime(value: string) {
+  const date = new Date(value);
+  const minutes = Math.max(0, Math.floor((Date.now() - date.getTime()) / 60000));
+  if (minutes < 1) return "Just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} hr ago`;
+  return date.toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }).replace(",", " at");
+}
+
+function notificationAction(type?: string) {
+  if (type === "course_requested") return "Review request →";
+  if (type === "question_flagged") return "Review flagged question →";
+  if (type === "mock_submitted") return "View submission →";
+  if (type === "user_joined") return "View student →";
+  if (type === "course_added" || type === "request_approved") return "Open course →";
+  if (type === "request_declined") return "Request a course →";
+  if (type === "flag_reviewed") return "View mock history →";
+  if (type === "leaderboard_event") return "View leaderboard →";
+  if (type === "leaderboard_admin") return "View admin leaderboard →";
+  return null;
+}
+
+function NotificationTypeIcon({ type }: { type?: string }) {
+  if (type === "user_joined") return <UserPlus size={18}/>;
+  if (type === "mock_submitted") return <ClipboardCheck size={18}/>;
+  if (type === "question_flagged") return <Flag size={18}/>;
+  if (type === "course_requested") return <FilePlus2 size={18}/>;
+  if (type === "request_approved") return <Check size={18}/>;
+  if (type === "request_declined") return <X size={18}/>;
+  if (type === "motivation") return <Sparkles size={18}/>;
+  if (type === "leaderboard_event") return <Trophy size={18}/>;
+  if (type === "leaderboard_admin") return <Trophy size={18}/>;
+  return <BookOpen size={18}/>;
+}
+
+export function NotificationCenter({ onSelect, role }: {
+  onSelect: (notification: NotificationItem) => void | Promise<void>;
+  role: "student" | "admin";
 }) {
+  const pathname = usePathname();
+  const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
   const [open, setOpen] = useState(false);
-  const unreadCount = unreadCountOverride ?? notifications.filter((notification) => !notification.readAt && !notification.read).length;
-  return <div className={`notification-center ${variant}`}>
-    <button className="notification-center-trigger" aria-label={unreadCount ? `Notifications, ${unreadCount} unread` : "Notifications"} aria-expanded={open} onClick={() => setOpen((value) => !value)}>
-      <NotificationBellIcon/>{unreadCount > 0 && <><i className="notification-center-unread-dot" aria-hidden="true"/><b>{unreadCount > 99 ? "99+" : unreadCount}</b></>}
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const refresh = useCallback(async () => {
+    const response = await fetch("/api/notifications", { credentials: "include", cache: "no-store" });
+    const data = await response.json() as { notifications?: NotificationItem[]; unreadCount?: number; error?: string };
+    if (!response.ok) throw new Error(data.error || "Could not refresh notifications.");
+    setNotifications(data.notifications ?? []);
+    setUnreadCount(Number(data.unreadCount) || 0);
+    setError("");
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void refresh().catch((loadError: Error) => setError(loadError.message));
+    }, 0);
+    const interval = window.setInterval(() => {
+      void refresh().catch((loadError: Error) => setError(loadError.message));
+    }, 30000);
+    const onFocus = () => void refresh().catch((loadError: Error) => setError(loadError.message));
+    window.addEventListener("focus", onFocus);
+    return () => {
+      window.clearTimeout(timer);
+      window.clearInterval(interval);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [refresh]);
+
+  useEffect(() => {
+    if (!open) return;
+    const timer = window.setTimeout(() => {
+      void refresh().catch((loadError: Error) => setError(loadError.message));
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [open, refresh]);
+
+  const closePanel = useCallback((restoreFocus = false) => {
+    setOpen(false);
+    setConfirmClear(false);
+    if (restoreFocus) window.requestAnimationFrame(() => triggerRef.current?.focus());
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (!containerRef.current?.contains(event.target as Node)) closePanel();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") closePanel(true);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [closePanel, open]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => closePanel(), 0);
+    return () => window.clearTimeout(timer);
+  }, [pathname, closePanel]);
+
+  useEffect(() => {
+    const onDrawerOpen = () => closePanel();
+    window.addEventListener("student-sidebar-open", onDrawerOpen);
+    window.addEventListener("student-view-change", onDrawerOpen);
+    window.addEventListener("admin-sidebar-open", onDrawerOpen);
+    return () => {
+      window.removeEventListener("student-sidebar-open", onDrawerOpen);
+      window.removeEventListener("student-view-change", onDrawerOpen);
+      window.removeEventListener("admin-sidebar-open", onDrawerOpen);
+    };
+  }, [closePanel]);
+
+  async function markAllRead() {
+    const previousNotifications = notifications;
+    const previousUnreadCount = unreadCount;
+    const now = new Date().toISOString();
+    setNotifications((current) => current.map((item) => ({ ...item, isRead: true, read: true, readAt: now })));
+    setUnreadCount(0);
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch("/api/notifications", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "mark_all_read" }),
+      });
+      const data = await response.json() as { unreadCount?: number; error?: string };
+      if (!response.ok) throw new Error(data.error || "Could not mark notifications as read.");
+      setUnreadCount(Number(data.unreadCount) || 0);
+    } catch (requestError) {
+      setNotifications(previousNotifications);
+      setUnreadCount(previousUnreadCount);
+      setError(requestError instanceof Error ? requestError.message : "Could not mark notifications as read.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function clearAll() {
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch("/api/notifications", { method: "DELETE", credentials: "include" });
+      const data = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(data.error || "Could not clear notifications.");
+      setNotifications([]);
+      setUnreadCount(0);
+      setConfirmClear(false);
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Could not clear notifications.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function selectNotification(notification: NotificationItem) {
+    if (!notification.isRead && !notification.read && !notification.readAt) {
+      const previousNotifications = notifications;
+      const previousUnreadCount = unreadCount;
+      setNotifications((current) => current.map((item) => item.id === notification.id
+        ? { ...item, isRead: true, read: true, readAt: new Date().toISOString() }
+        : item));
+      setUnreadCount((count) => Math.max(0, count - 1));
+      try {
+        const response = await fetch("/api/notifications", {
+          method: "PATCH",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: notification.id }),
+        });
+        const data = await response.json() as { notification?: NotificationItem; unreadCount?: number; error?: string };
+        if (!response.ok) throw new Error(data.error || "Could not mark notification as read.");
+        const updatedNotification = data.notification;
+        if (updatedNotification) setNotifications((current) => current.map((item) => item.id === notification.id ? updatedNotification : item));
+        setUnreadCount(Number(data.unreadCount) || 0);
+      } catch (requestError) {
+        setNotifications(previousNotifications);
+        setUnreadCount(previousUnreadCount);
+        setError(requestError instanceof Error ? requestError.message : "Could not mark notification as read.");
+      }
+    }
+    closePanel();
+    await onSelect(notification);
+  }
+
+  return <div className={`notification-center ${role}`} ref={containerRef}>
+    <button
+      ref={triggerRef}
+      type="button"
+      className="notification-center-trigger"
+      aria-label={`Notifications, ${unreadCount} unread`}
+      aria-expanded={open}
+      aria-controls="notification-center-panel"
+      onClick={() => setOpen((value) => !value)}
+    >
+      <NotificationBellIcon/>{unreadCount > 0 && <b>{unreadCount > 9 ? "9+" : unreadCount}</b>}
     </button>
-    {open && <section className="notification-center-panel" aria-label="Notifications">
-      <header><div><strong>Notifications</strong><small>{unreadCount ? `${unreadCount} unread` : "All caught up"}</small></div><button aria-label="Close notifications" onClick={() => setOpen(false)}>×</button></header>
-      <div className="notification-center-list">{notifications.length ? notifications.map((notification) => <button key={notification.id} className={`notification-center-item ${notification.readAt || notification.read ? "read" : "unread"}`} onClick={() => { setOpen(false); onSelect(notification); }}><span className="notification-center-dot"/><span><strong>{notification.title || notification.message}</strong>{notification.title && <small>{notification.message}</small>}<small>{new Date(notification.createdAt).toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}</small></span></button>) : <p className="notification-center-empty">You&apos;re all caught up.</p>}</div>
+    {!open && error && <div className="notification-center-toast" role="alert">
+      <span>{error}</span><button type="button" aria-label="Dismiss notification error" onClick={() => setError("")}><X size={14}/></button>
+    </div>}
+    {open && <section id="notification-center-panel" className="notification-center-panel" role="dialog" aria-modal="false" aria-labelledby="notification-center-title">
+      <header>
+        <div>
+          <strong id="notification-center-title">Notifications</strong>
+          <small>{unreadCount ? `${unreadCount} unread` : "All caught up"}</small>
+        </div>
+        <div className="notification-center-header-actions">
+          {unreadCount > 0 && <button type="button" className="notification-center-mark-all" disabled={busy} onClick={() => void markAllRead()}><CheckCheck size={14}/>Mark all as read</button>}
+          <button type="button" className="notification-center-close" aria-label="Close notifications" onClick={() => closePanel(true)}><X size={17}/></button>
+        </div>
+      </header>
+      {error && <p className="notification-center-error" role="alert">{error}</p>}
+      <div className="notification-center-list">
+        {notifications.length ? notifications.map((notification) => {
+          const isRead = Boolean(notification.isRead || notification.read || notification.readAt);
+          const action = notificationAction(notification.type);
+          return <button
+            type="button"
+            key={notification.id}
+            className={`notification-center-item ${isRead ? "read" : "unread"}`}
+            onClick={() => void selectNotification(notification)}
+          >
+            <span className={`notification-center-icon notification-type-${notification.type || "default"}`}><NotificationTypeIcon type={notification.type}/></span>
+            <span className="notification-center-item-copy">
+              <strong>{notification.title || notification.message}</strong>
+              {notification.title && <span className="notification-center-message">{notification.message}</span>}
+              {action && <span className="notification-center-action">{action}</span>}
+              <time>{notificationTime(notification.createdAt)}</time>
+            </span>
+            {!isRead && <i className="notification-center-unread-dot" aria-label="Unread"/>}
+          </button>;
+        }) : <div className="notification-center-empty">
+          <span><Bell size={20}/></span>
+          <strong>You&apos;re all caught up</strong>
+          <small>New activity will show up here.</small>
+        </div>}
+      </div>
+      {notifications.length > 0 && <footer className="notification-center-footer">
+        {confirmClear
+          ? <div className="notification-center-clear-confirm"><span>Clear all notifications?</span><button type="button" disabled={busy} onClick={() => setConfirmClear(false)}>Cancel</button><button type="button" disabled={busy} onClick={() => void clearAll()}>Clear</button></div>
+          : <button type="button" className="notification-center-clear" onClick={() => setConfirmClear(true)}><Trash2 size={13}/>Clear all</button>}
+      </footer>}
     </section>}
   </div>;
 }

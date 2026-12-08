@@ -1,7 +1,9 @@
 import mongoose from "mongoose";
 import { connectToDatabase } from "@/db";
-import { Course, MockAnswer, MockAttempt, Notification, idString, objectIdOrNull, withId } from "@/db/models";
+import { Course, MockAnswer, MockAttempt, idString, objectIdOrNull, withId } from "@/db/models";
 import { requireUser } from "@/lib/auth";
+import { createNotification } from "@/lib/notifications";
+import { recomputeLeaderboardsAfterMock } from "@/lib/leaderboard-events";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -41,12 +43,19 @@ export async function POST(request: Request) {
     const session = await mongoose.startSession();
     const outcome: { result: MockResult | null } = { result: null };
     let courseIdForNotification = "";
+    let isLeaderboardAttempt = false;
+    const coursesBeforeSubmit = await MockAttempt.distinct("courseId", {
+      userId: user._id,
+      submittedAt: { $type: "date" },
+      $or: [{ type: "PAST_QUESTION" }, { type: { $exists: false } }],
+    });
     let newlySubmitted = false;
     try {
       await session.withTransaction(async () => {
         const attempt = await MockAttempt.findOne({ _id: attemptObjectId, userId: user.id }).session(session);
         if (!attempt) return;
         courseIdForNotification = idString(attempt.courseId);
+        isLeaderboardAttempt = !attempt.type || attempt.type === "PAST_QUESTION";
         if (!attempt.submittedAt) {
           const answerRows = await MockAnswer.find({ attemptId: attempt._id }).session(session);
           if (!answerRows.length) throw new Error("No saved answers found for this attempt.");
@@ -95,7 +104,32 @@ export async function POST(request: Request) {
     if (!result) return Response.json({ error: "Mock attempt not found." }, { status: 404 });
     if (newlySubmitted) {
       const course = await Course.findById(courseIdForNotification).select("code").lean();
-      await Notification.create({ userId: null, type: "admin", message: `${user.username} completed a ${result.totalQuestions}-question ${course?.code ?? "course"} mock with ${result.percentage}%.`, link: "/admin/dashboard" }).catch(() => undefined);
+      await createNotification("mock-submit", {
+        recipientType: "admin",
+        recipientId: null,
+        type: "mock_submitted",
+        title: "Mock submitted",
+        message: `${user.username} completed a ${result.totalQuestions}-question ${course?.code ?? "course"} mock with ${result.percentage}%.`,
+        link: "/admin/dashboard",
+        meta: {
+          studentId: user._id,
+          username: user.username,
+          courseId: result.courseId,
+          courseCode: course?.code ?? null,
+          attemptId: result.id,
+          score: result.percentage,
+        },
+      });
+      if (isLeaderboardAttempt) {
+        const reachedFiveCourses = coursesBeforeSubmit.length < 5
+          && !coursesBeforeSubmit.some((courseId) => idString(courseId) === courseIdForNotification)
+          && coursesBeforeSubmit.length + 1 >= 5;
+        try {
+          await recomputeLeaderboardsAfterMock(user._id.toString(), result.id, reachedFiveCourses);
+        } catch (error) {
+          console.error(`[leaderboard-event] Recompute failed after mock ${result.id}:`, error);
+        }
+      }
     }
     return Response.json({ result });
   } catch (error) {

@@ -4,7 +4,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "re
 import Image from "next/image";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { ArrowRight, BookOpen, ClipboardCheck, RefreshCw, Search, Sparkles, TrendingUp, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowRight, ArrowUp, BookOpen, Check, ChevronDown, ChevronRight, ClipboardCheck, Copy, ImagePlus, RefreshCw, Search, Sparkles, TrendingUp, Trash2, X } from "lucide-react";
 
 export type AiCourse = { id: string; code: string; title: string; favorite?: boolean };
 type ChatImage = { mimeType: string; data: string };
@@ -16,6 +16,8 @@ type PracticeQuestion = {
   options: Partial<Record<"A" | "B" | "C" | "D", string>>;
   correctAnswer: string;
   explanation: string;
+  sourceType: "pdf_material" | "academic_fallback";
+  sourcePages: number[];
 };
 
 async function requestAi<T>(path: string, body: unknown): Promise<T> {
@@ -124,26 +126,57 @@ export function MockQuestionReview({ attemptId }: { attemptId: string }) {
 export function AiStudyAssistant({ courses, initialCourseId = "" }: { courses: AiCourse[]; initialCourseId?: string }) {
   const [courseId, setCourseId] = useState(initialCourseId);
   const [courseSearch, setCourseSearch] = useState("");
-  const [coursePickerOpen, setCoursePickerOpen] = useState(!initialCourseId);
+  const [coursePickerOpen, setCoursePickerOpen] = useState(false);
+  const [highlightedCourseIndex, setHighlightedCourseIndex] = useState(0);
   const [activeChatCourseCodes, setActiveChatCourseCodes] = useState<string[]>([]);
   const [chatCoursesError, setChatCoursesError] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [imageForContext, setImageForContext] = useState<ChatImage | null>(null);
+  const [attachedImageName, setAttachedImageName] = useState("");
   const [loading, setLoading] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(() => Boolean(initialCourseId && courses.some((course) => course.id === initialCourseId)));
   const [error, setError] = useState("");
+  const [replyError, setReplyError] = useState("");
+  const [retryPayload, setRetryPayload] = useState<{ messages: Message[]; image: ChatImage | null } | null>(null);
   const [remaining, setRemaining] = useState<number | null>(null);
+  const [showLatest, setShowLatest] = useState(false);
+  const [copiedMessageIndex, setCopiedMessageIndex] = useState<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const chatLogRef = useRef<HTMLDivElement>(null);
+  const coursePickerRef = useRef<HTMLDivElement>(null);
+  const courseSearchRef = useRef<HTMLInputElement>(null);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+  const isAtLatestRef = useRef(true);
+  const copyTimerRef = useRef<number | null>(null);
   const selectedCourse = courses.find((course) => course.id === courseId);
   const selectedCourseCode = selectedCourse?.code ?? "";
   const savedCourses = useMemo(() => courses.filter((course) => course.favorite), [courses]);
-  const otherCourses = useMemo(() => courses.filter((course) => !course.favorite), [courses]);
   const matchingCourses = useMemo(() => {
     const query = courseSearch.trim().toLowerCase();
-    return query ? courses.filter((course) => `${course.code} ${course.title}`.toLowerCase().includes(query)) : [];
-  }, [courseSearch, courses]);
+    return query
+      ? courses.filter((course) => `${course.code} ${course.title}`.toLowerCase().includes(query))
+      : savedCourses;
+  }, [courseSearch, courses, savedCourses]);
+  const pickerCourses = matchingCourses;
+
+  useEffect(() => {
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = previousOverflow;
+    };
+  }, []);
+
+  useEffect(() => {
+    function closePickerOutside(event: PointerEvent) {
+      if (event.target instanceof Node && !coursePickerRef.current?.contains(event.target)) {
+        setCoursePickerOpen(false);
+      }
+    }
+    document.addEventListener("pointerdown", closePickerOutside);
+    return () => document.removeEventListener("pointerdown", closePickerOutside);
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -166,10 +199,30 @@ export function AiStudyAssistant({ courses, initialCourseId = "" }: { courses: A
   }, []);
 
   useEffect(() => {
+    if (coursePickerOpen) courseSearchRef.current?.focus();
+  }, [coursePickerOpen]);
+
+  useEffect(() => () => {
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+  }, []);
+
+  useEffect(() => {
     const log = chatLogRef.current;
     if (!log) return;
-    log.scrollTo({ top: log.scrollHeight, behavior: "smooth" });
+    if (isAtLatestRef.current) {
+      log.scrollTo({ top: log.scrollHeight, behavior: "smooth" });
+      setShowLatest(false);
+    } else {
+      setShowLatest(true);
+    }
   }, [messages, loading]);
+
+  useEffect(() => {
+    const textarea = composerRef.current;
+    if (!textarea) return;
+    textarea.style.height = "auto";
+    textarea.style.height = `${Math.min(textarea.scrollHeight, 5 * 24)}px`;
+  }, [input]);
 
   useEffect(() => {
     if (!selectedCourseCode) return;
@@ -216,93 +269,143 @@ export function AiStudyAssistant({ courses, initialCourseId = "" }: { courses: A
     const separator = dataUrl.indexOf(",");
     if (separator < 0) throw new Error("Could not read the image.");
     setImageForContext({ mimeType: file.type, data: dataUrl.slice(separator + 1) });
+    setAttachedImageName(file.name || "Pasted image");
     setError("");
+  }
+
+  async function requestTutorReply(chatMessages: Message[], attachedImage: ChatImage | null) {
+    const course = selectedCourse;
+    if (!course) return;
+    const data = await requestAi<{ reply: string; usage: Usage }>("/api/ai/chat", {
+      courseId,
+      messages: chatMessages.slice(-20).map(({ role, content }) => ({ role, content })),
+      ...(attachedImage ? { image: attachedImage } : {}),
+    });
+    const assistantMessage: Message = { role: "assistant", content: data.reply, createdAt: new Date().toISOString() };
+    setMessages([...chatMessages, assistantMessage]);
+    setRemaining(data.usage.remaining);
+    try {
+      const saveResponse = await fetch(`/api/study-assistant/${encodeURIComponent(course.code)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userMessage: chatMessages[chatMessages.length - 1].content, assistantMessage: data.reply }),
+      });
+      const saved = await saveResponse.json().catch(() => ({})) as { error?: string };
+      if (!saveResponse.ok) throw new Error(saved.error || "Could not save this exchange.");
+      setActiveChatCourseCodes((current) => current.some((code) => code.toUpperCase() === course.code.toUpperCase())
+        ? current
+        : [...current, course.code]);
+    } catch (saveError) {
+      setError(`Your tutor replied, but this exchange could not be saved: ${saveError instanceof Error ? saveError.message : "Please try again."}`);
+    }
   }
 
   async function send(event: FormEvent) {
     event.preventDefault();
     const content = input.trim();
     if ((!content && !imageForContext) || !selectedCourse || loading) return;
-    const nextMessages = [...messages, { role: "user" as const, content: content || "Please describe this image.", ...(imageForContext ? { image: imageForContext } : {}) }];
+    const nextMessages: Message[] = [...messages, { role: "user", content: content || "Please describe this image.", createdAt: new Date().toISOString(), ...(imageForContext ? { image: imageForContext } : {}) }];
     setMessages(nextMessages);
     setInput("");
     setLoading(true);
     setError("");
+    setReplyError("");
+    setRetryPayload(null);
     try {
-      const data = await requestAi<{ reply: string; usage: Usage }>("/api/ai/chat", {
-        courseId,
-        messages: nextMessages.slice(-20).map(({ role, content: messageContent }) => ({ role, content: messageContent })),
-        ...(imageForContext ? { image: imageForContext } : {}),
-      });
-      setMessages([...nextMessages, { role: "assistant", content: data.reply }]);
-      setRemaining(data.usage.remaining);
-      try {
-        const saveResponse = await fetch(`/api/study-assistant/${encodeURIComponent(selectedCourse.code)}`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ userMessage: nextMessages[nextMessages.length - 1].content, assistantMessage: data.reply }),
-        });
-        const saved = await saveResponse.json().catch(() => ({})) as { error?: string };
-        if (!saveResponse.ok) throw new Error(saved.error || "Could not save this exchange.");
-        setActiveChatCourseCodes((current) => current.some((code) => code.toUpperCase() === selectedCourse.code.toUpperCase())
-          ? current
-          : [...current, selectedCourse.code]);
-      } catch (saveError) {
-        setError(`Your tutor replied, but this exchange could not be saved: ${saveError instanceof Error ? saveError.message : "Please try again."}`);
-      }
+      await requestTutorReply(nextMessages, imageForContext);
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : "The tutor could not respond.");
+      setRetryPayload({ messages: nextMessages, image: imageForContext });
+      setReplyError(requestError instanceof Error ? requestError.message : "The tutor could not respond.");
     } finally {
       setLoading(false);
     }
   }
 
   function handleChatKeyDown(event: React.KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key === "Enter" && !event.shiftKey) {
+    const touchInput = window.matchMedia("(pointer: coarse)").matches;
+    if (event.key === "Enter" && !event.shiftKey && !touchInput) {
       event.preventDefault();
       event.currentTarget.form?.requestSubmit();
     }
   }
 
+  async function retryLastReply() {
+    if (!retryPayload || loading || !selectedCourse) return;
+    setLoading(true);
+    setReplyError("");
+    try {
+      await requestTutorReply(retryPayload.messages, retryPayload.image);
+      setRetryPayload(null);
+    } catch (requestError) {
+      setReplyError(requestError instanceof Error ? requestError.message : "The tutor could not respond.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
   async function clearChat() {
     if (!selectedCourse || !messages.length || loading || historyLoading) return;
-    if (!window.confirm(`Clear your Study Assistant chat for ${selectedCourse.code}? This cannot be undone.`)) return;
+    if (!window.confirm("Clear chat for this course?")) return;
     setError("");
+    setReplyError("");
+    setRetryPayload(null);
     try {
       const response = await fetch(`/api/study-assistant/${encodeURIComponent(selectedCourse.code)}`, { method: "DELETE" });
       const data = await response.json().catch(() => ({})) as { error?: string };
       if (!response.ok) throw new Error(data.error || "Could not clear this course's chat.");
       setMessages([]);
       setImageForContext(null);
+      setAttachedImageName("");
       setActiveChatCourseCodes((current) => current.filter((code) => code.toUpperCase() !== selectedCourse.code.toUpperCase()));
     } catch (clearError) {
       setError(clearError instanceof Error ? clearError.message : "Could not clear this course's chat.");
     }
   }
 
-  function renderCourseOption(course: AiCourse) {
+  function selectCourse(course: AiCourse) {
+    if (course.id !== courseId) {
+      setCourseId(course.id);
+      setMessages([]);
+      setHistoryLoading(true);
+      setImageForContext(null);
+      setAttachedImageName("");
+      setError("");
+      setReplyError("");
+      setRetryPayload(null);
+      isAtLatestRef.current = true;
+    }
+    setCourseSearch("");
+    setCoursePickerOpen(false);
+  }
+
+  async function copyMessage(text: string, index: number) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedMessageIndex(index);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => setCopiedMessageIndex(null), 1600);
+    } catch {
+      setError("Could not copy this message.");
+    }
+  }
+
+  function chooseSuggestion(suggestion: string) {
+    setInput(suggestion);
+    requestAnimationFrame(() => composerRef.current?.focus());
+  }
+
+  function renderCourseOption(course: AiCourse, index: number) {
     const hasActiveChat = activeChatCourseCodes.some((code) => code.toUpperCase() === course.code.toUpperCase());
     return <button
       type="button"
       role="option"
+      id={`ai-course-option-${course.id}`}
       aria-selected={course.id === courseId}
-      className={`ai-course-option ${course.id === courseId ? "selected" : ""}`}
+      className={`ai-course-option ${course.id === courseId ? "selected" : ""}${index === highlightedCourseIndex ? " highlighted" : ""}`}
       key={course.id}
-      onMouseDown={(event) => event.preventDefault()}
-      onClick={() => {
-        if (course.id === courseId) {
-          setCourseSearch("");
-          setCoursePickerOpen(false);
-          return;
-        }
-        setCourseId(course.id);
-        setMessages([]);
-        setHistoryLoading(true);
-        setImageForContext(null);
-        setError("");
-        setCourseSearch("");
-        setCoursePickerOpen(false);
-      }}
+      onPointerDown={(event) => event.preventDefault()}
+      onMouseEnter={() => setHighlightedCourseIndex(index)}
+      onClick={() => selectCourse(course)}
     >
       <span className="ai-course-option-icon">{course.code.slice(0, 1)}</span>
       <span className="ai-course-option-details"><strong>{course.code}</strong><small>{course.title}</small></span>
@@ -311,102 +414,208 @@ export function AiStudyAssistant({ courses, initialCourseId = "" }: { courses: A
     </button>;
   }
 
-  return <section className="ai-tool-page">
-    <div className="ai-tool-heading"><div className="eyebrow">STUDY ASSISTANT</div><h1>Ask your study tutor.</h1><p>Chat is grounded in stored course notes when available. Otherwise, it will identify when an answer is general background.</p></div>
-    <div className="ai-course-picker" onBlur={(event) => {
+  return <section className="ai-tool-page ai-study-assistant">
+    <header className="ai-study-heading">
+      <div className="eyebrow">STUDY ASSISTANT</div>
+      <h1>Ask your study tutor.</h1>
+      <p>Answers use stored course notes when available, and the tutor tells you when it is using general background.</p>
+    </header>
+    <div ref={coursePickerRef} className={`ai-course-picker ai-study-course-picker${coursePickerOpen ? " picker-open" : ""}`} onBlur={(event) => {
       const nextTarget = event.relatedTarget;
       if (!(nextTarget instanceof Node) || !event.currentTarget.contains(nextTarget)) setCoursePickerOpen(false);
     }}>
-      <label htmlFor="ai-course-search">Course</label>
-      <div className="ai-course-search-wrap">
-        <Search className="ai-course-search-icon" size={16} aria-hidden="true" />
-        <input
-          id="ai-course-search"
-          type="search"
-          role="combobox"
-          aria-autocomplete="list"
-          aria-controls="ai-course-options"
-          aria-expanded={coursePickerOpen}
-          value={courseSearch}
-          placeholder="Search courses by code or title (e.g., BFN203, ECO231)..."
-          disabled={loading || historyLoading}
-          onFocus={() => setCoursePickerOpen(true)}
-          onChange={(event) => { setCourseSearch(event.target.value); setCoursePickerOpen(true); }}
-          onKeyDown={(event) => { if (event.key === "Escape") setCoursePickerOpen(false); }}
-          autoComplete="off"
-        />
-        {courseSearch && <button
-          type="button"
-          className="ai-course-search-clear"
-          aria-label="Clear course search"
-          title="Clear search"
-          disabled={loading || historyLoading}
-          onClick={() => { setCourseSearch(""); setCoursePickerOpen(true); document.getElementById("ai-course-search")?.focus(); }}
-        ><X size={15} aria-hidden="true" /></button>}
+      {selectedCourse && !coursePickerOpen
+        ? <button type="button" className="ai-selected-course" onClick={() => {
+            setCourseSearch("");
+            setCoursePickerOpen(true);
+          }} disabled={loading || historyLoading} aria-label={`Change course, currently ${selectedCourse.code} ${selectedCourse.title}`}>
+            <span className="ai-selected-course-tile">{selectedCourse.code.slice(0, 1)}</span>
+            <span className="ai-selected-course-details"><strong>{selectedCourse.code}</strong><span>{selectedCourse.title}</span></span>
+            <span className="ai-course-change">Change <ChevronRight size={15} aria-hidden="true" /></span>
+          </button>
+        : <>
+          <div className="ai-course-search-wrap">
+            <Search className="ai-course-search-icon" size={16} aria-hidden="true" />
+            <input
+              ref={courseSearchRef}
+              id="ai-course-search"
+              type="search"
+              role="combobox"
+              aria-label="Search courses"
+              aria-autocomplete="list"
+              aria-controls="ai-course-options"
+              aria-expanded={coursePickerOpen}
+              aria-activedescendant={coursePickerOpen && pickerCourses[highlightedCourseIndex]
+                ? `ai-course-option-${pickerCourses[highlightedCourseIndex].id}`
+                : undefined}
+              value={courseSearch}
+              placeholder="Search course (e.g. BFN203)"
+              disabled={loading || historyLoading}
+              onFocus={() => {
+                setHighlightedCourseIndex(0);
+                setCoursePickerOpen(true);
+              }}
+              onChange={(event) => {
+                setCourseSearch(event.target.value);
+                setHighlightedCourseIndex(0);
+                setCoursePickerOpen(true);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  setCoursePickerOpen(false);
+                  return;
+                }
+                if (event.key === "ArrowDown" && coursePickerOpen && pickerCourses.length) {
+                  event.preventDefault();
+                  setHighlightedCourseIndex((index) => (index + 1) % pickerCourses.length);
+                }
+                if (event.key === "ArrowUp" && coursePickerOpen && pickerCourses.length) {
+                  event.preventDefault();
+                  setHighlightedCourseIndex((index) => (index - 1 + pickerCourses.length) % pickerCourses.length);
+                }
+                if (event.key === "Enter" && coursePickerOpen && pickerCourses[highlightedCourseIndex]) {
+                  event.preventDefault();
+                  selectCourse(pickerCourses[highlightedCourseIndex]);
+                }
+              }}
+              autoComplete="off"
+            />
+            {courseSearch && <button
+              type="button"
+              className="ai-course-search-clear"
+              aria-label="Clear course search"
+              title="Clear search"
+              disabled={loading || historyLoading}
+              onPointerDown={(event) => event.preventDefault()}
+              onClick={() => {
+                setCourseSearch("");
+                setHighlightedCourseIndex(0);
+                setCoursePickerOpen(true);
+                courseSearchRef.current?.focus();
+              }}
+            ><X size={15} aria-hidden="true" /></button>}
+            <ChevronDown className={`ai-course-chevron${coursePickerOpen ? " open" : ""}`} size={17} aria-hidden="true" />
+          </div>
+          {coursePickerOpen && <div
+            id="ai-course-options"
+            className="ai-course-options"
+            role="listbox"
+            aria-label={courseSearch.trim() ? "Matching courses" : "Saved courses"}
+            onPointerDown={(event) => event.preventDefault()}
+          >
+            {!courseSearch.trim() && savedCourses.length > 0 && <h3 className="ai-course-group-heading">Saved courses</h3>}
+            {pickerCourses.length
+              ? pickerCourses.map(renderCourseOption)
+              : <p className="ai-course-search-empty">
+                  {courseSearch.trim() ? "No matching courses" : courses.length ? "No saved courses" : "No courses are available."}
+                </p>}
+          </div>}
+        </>}
+    </div>
+    <section className="ai-chat-panel" aria-label="Study assistant chat">
+      <div className="ai-chat-toolbar">
+        <span className="ai-chat-course-label">{selectedCourse ? `${selectedCourse.code} · ${selectedCourse.title}` : "Course chat"}</span>
+        <button type="button" className="ai-chat-clear" onClick={() => void clearChat()} disabled={!messages.length || loading || historyLoading} aria-label="Clear chat" title="Clear chat">
+          <Trash2 size={16} aria-hidden="true" /><span>Clear chat</span>
+        </button>
       </div>
-      {coursePickerOpen && <div id="ai-course-options" className="ai-course-options" role="listbox" aria-label="Available courses">
-        {courseSearch.trim() ? matchingCourses.length
-          ? matchingCourses.map(renderCourseOption)
-          : <p className="ai-course-search-empty">No courses match your search.</p>
-          : <>
-              {savedCourses.length > 0 && <section className="ai-course-group" aria-label="Saved courses">
-                <h3>Saved Courses</h3>
-                {savedCourses.map(renderCourseOption)}
-              </section>}
-              <section className="ai-course-group" aria-label="All courses">
-                <h3>All Courses</h3>
-                {otherCourses.map(renderCourseOption)}
-                {!courses.length && <p className="ai-course-search-empty">No courses are available.</p>}
-              </section>
-            </>}
-      </div>}
-    </div>
-    <div className="ai-chat-toolbar">
-      <span>{selectedCourse ? `${selectedCourse.code} · ${selectedCourse.title}` : "Course chat"}</span>
-      <button type="button" className="ai-chat-clear" onClick={() => void clearChat()} disabled={!messages.length || loading || historyLoading} aria-label={`Clear chat for ${selectedCourse?.code ?? "selected course"}`} title="Clear chat">
-        <Trash2 size={15} aria-hidden="true" /> Clear chat
-      </button>
-    </div>
-    <div ref={chatLogRef} className="ai-chat-log" aria-live="polite">
-      {historyLoading && <p className="ai-chat-empty" role="status">Loading your saved chat…</p>}
-      {!historyLoading && messages.length === 0 && <p className="ai-chat-empty">{selectedCourse ? `Ask anything about ${selectedCourse.title}. Your chat history will be saved for this course.` : "Choose a course and ask a study question to begin."}</p>}
-      {messages.map((message, index) => <article className={`ai-chat-message ${message.role}`} key={`${message.role}-${index}`}>
-        <strong>{message.role === "user" ? "You" : "Study tutor"}</strong>
-        {message.image && <Image className="ai-chat-image" src={`data:${message.image.mimeType};base64,${message.image.data}`} alt="Image attached to the question" width={360} height={240} unoptimized />}
-        <div className="ai-chat-markdown">
-          {message.role === "assistant"
-            ? <ReactMarkdown remarkPlugins={[remarkGfm]} components={{
-                table: ({ children }) => <div className="ai-markdown-table-wrap"><table>{children}</table></div>,
-                a: ({ children, href }) => <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>,
-                code: ({ children, className }) => className
-                  ? <code className={`ai-code-block ${className}`}>{children}</code>
-                  : <code className="ai-inline-code">{children}</code>,
-              }}>{message.content}</ReactMarkdown>
-            : <p>{message.content}</p>}
+      <div ref={chatLogRef} className="ai-chat-log" aria-live="polite" onScroll={(event) => {
+        const log = event.currentTarget;
+        const atLatest = log.scrollHeight - log.scrollTop - log.clientHeight < 48;
+        isAtLatestRef.current = atLatest;
+        setShowLatest(!atLatest && (messages.length > 0 || loading));
+      }}>
+        {historyLoading && <p className="ai-chat-empty" role="status">Loading your saved chat…</p>}
+        {!historyLoading && messages.length === 0 && (selectedCourse
+          ? <div className="ai-chat-empty-state">
+              <span className="ai-empty-sparkle"><Sparkles size={24} aria-hidden="true" /></span>
+              <h2>Ask anything about this course</h2>
+              <p>Your chat history is saved for {selectedCourse.code}.</p>
+              <div className="ai-chat-suggestions">
+                {["Summarise this course", "Explain a key concept", "Quiz me on a topic"].map((suggestion) => <button type="button" key={suggestion} onClick={() => chooseSuggestion(suggestion)}>{suggestion}</button>)}
+              </div>
+            </div>
+          : <p className="ai-chat-empty">Choose a course to start your study chat.</p>)}
+        {messages.map((message, index) => {
+          const isGroupStart = index === 0 || messages[index - 1].role !== message.role;
+          const isGroupEnd = index === messages.length - 1 || messages[index + 1].role !== message.role;
+          const time = message.createdAt ? new Date(message.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+          return <div className={`ai-chat-row ${message.role}${isGroupStart ? " group-start" : ""}`} key={`${message.role}-${index}`}>
+            {message.role === "assistant" && isGroupStart && <span className="ai-tutor-avatar"><Sparkles size={15} aria-hidden="true" /></span>}
+            {message.role === "user" && isGroupStart && <span className="ai-chat-avatar-spacer" aria-hidden="true" />}
+            <div className="ai-chat-message-wrap">
+              <article className={`ai-chat-message ${message.role}`}>
+                {message.image && <Image className="ai-chat-image" src={`data:${message.image.mimeType};base64,${message.image.data}`} alt="Image attached to the question" width={360} height={240} unoptimized />}
+                <div className="ai-chat-markdown">
+                  {message.role === "assistant"
+                    ? <ReactMarkdown remarkPlugins={[remarkGfm]} components={{
+                        table: ({ children }) => <div className="ai-markdown-table-wrap"><table>{children}</table></div>,
+                        a: ({ children, href }) => <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>,
+                        code: ({ children, className }) => className
+                          ? <code className={`ai-code-block ${className}`}>{children}</code>
+                          : <code className="ai-inline-code">{children}</code>,
+                      }}>{message.content}</ReactMarkdown>
+                    : <p>{message.content}</p>}
+                </div>
+              </article>
+              {message.role === "assistant" && <div className="ai-chat-message-tools">
+                <button type="button" className="ai-chat-copy" onClick={() => void copyMessage(message.content, index)} aria-label={copiedMessageIndex === index ? "Copied" : "Copy message"}>
+                  {copiedMessageIndex === index ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+                  {copiedMessageIndex === index ? "Copied" : "Copy"}
+                </button>
+              </div>}
+              {isGroupEnd && time && <time className="ai-chat-time">{time}</time>}
+            </div>
+          </div>;
+        })}
+        {loading && <div className="ai-chat-row assistant group-start"><span className="ai-tutor-avatar"><Sparkles size={15} aria-hidden="true" /></span><div className="ai-chat-message ai-typing-message" role="status" aria-label="Study tutor is typing"><div className="ai-typing-indicator" aria-hidden="true"><span /><span /><span /></div></div></div>}
+        {replyError && retryPayload && <div className="ai-chat-row assistant group-start">
+          <span className="ai-tutor-avatar"><Sparkles size={15} aria-hidden="true" /></span>
+          <div className="ai-chat-message ai-chat-retry-message" role="alert"><p>Couldn&apos;t get a reply. Try again.</p><button type="button" onClick={() => void retryLastReply()} disabled={loading}><RefreshCw size={13} aria-hidden="true" /> Retry</button></div>
+        </div>}
+      </div>
+      {showLatest && <button type="button" className="ai-chat-latest" onClick={() => {
+        const log = chatLogRef.current;
+        if (!log) return;
+        isAtLatestRef.current = true;
+        log.scrollTo({ top: log.scrollHeight, behavior: "smooth" });
+        setShowLatest(false);
+      }}>Latest <ArrowDown size={13} aria-hidden="true" /></button>}
+      {(error || chatCoursesError) && <p className="ai-study-error" role="alert">{error || chatCoursesError}</p>}
+      {remaining !== null && <small className="ai-usage-note">{remaining} AI requests remaining today</small>}
+      <form className="ai-chat-form" onSubmit={send} onPaste={(event) => {
+        const image = Array.from(event.clipboardData.items).find((item) => item.type.startsWith("image/"));
+        if (image) {
+          event.preventDefault();
+          const file = image.getAsFile();
+          if (file) void addImage(file).catch((imageError: unknown) => setError(imageError instanceof Error ? imageError.message : "Could not read the image."));
+        }
+      }}>
+        <input ref={fileInputRef} className="ai-chat-file-input" type="file" accept="image/jpeg,image/png,image/webp,image/gif" disabled={!selectedCourse || loading} onChange={(event) => {
+          const file = event.target.files?.[0];
+          if (file) void addImage(file).catch((imageError: unknown) => setError(imageError instanceof Error ? imageError.message : "Could not read the image."));
+          event.currentTarget.value = "";
+        }} />
+        <div className="ai-composer-box">
+          {imageForContext && <div className="ai-composer-image-chip">
+            <Image className="ai-composer-image-thumb" src={`data:${imageForContext.mimeType};base64,${imageForContext.data}`} alt="" width={28} height={28} unoptimized />
+            <span>{attachedImageName || "Pasted image"}</span>
+            <button type="button" onClick={() => {
+              setImageForContext(null);
+              setAttachedImageName("");
+            }} disabled={loading} aria-label="Remove attached image"><X size={14} aria-hidden="true" /></button>
+          </div>}
+          <textarea ref={composerRef} value={input} onChange={(event) => setInput(event.target.value)} onKeyDown={handleChatKeyDown} maxLength={3000} placeholder={selectedCourse ? `Ask about ${selectedCourse.code} or paste an image…` : "Choose a course first"} disabled={!selectedCourse || loading || historyLoading} rows={1} />
+          <div className="ai-composer-actions">
+            <button className="ai-chat-attach" type="button" onClick={() => fileInputRef.current?.click()} disabled={!selectedCourse || loading || historyLoading} aria-label="Attach image" title="Attach image"><ImagePlus size={19} aria-hidden="true" /></button>
+            <button className="ai-chat-send" type="submit" disabled={!selectedCourse || loading || historyLoading || (!input.trim() && !imageForContext)} aria-label="Send" title="Send">
+              {loading ? <RefreshCw size={17} className="ai-send-spinner" aria-hidden="true" /> : <ArrowUp size={20} aria-hidden="true" />}
+            </button>
+          </div>
         </div>
-      </article>)}
-      {loading && <div className="ai-chat-message assistant ai-typing-message" role="status" aria-label="Study tutor is typing"><strong>Study tutor</strong><div className="ai-typing-indicator" aria-hidden="true"><span /><span /><span /></div></div>}
-    </div>
-    {error && <p className="ai-error" role="alert">{error}</p>}
-    {chatCoursesError && <p className="ai-error" role="alert">{chatCoursesError}</p>}
-    {remaining !== null && <small className="ai-usage-note">{remaining} AI requests remaining today</small>}
-    {imageForContext && <div className="ai-chat-image-context"><Image className="ai-chat-image" src={`data:${imageForContext.mimeType};base64,${imageForContext.data}`} alt="Image attached for tutor context" width={46} height={46} unoptimized /><span>Image attached for this question and follow-ups</span><button type="button" onClick={() => setImageForContext(null)} disabled={loading}>Remove image</button></div>}
-    <form className="ai-chat-form" onSubmit={send} onPaste={(event) => {
-      const image = Array.from(event.clipboardData.items).find((item) => item.type.startsWith("image/"));
-      if (image) {
-        event.preventDefault();
-        const file = image.getAsFile();
-        if (file) void addImage(file).catch((imageError: unknown) => setError(imageError instanceof Error ? imageError.message : "Could not read the image."));
-      }
-    }}>
-      <input ref={fileInputRef} className="ai-chat-file-input" type="file" accept="image/jpeg,image/png,image/webp,image/gif" disabled={!selectedCourse || loading} onChange={(event) => {
-        const file = event.target.files?.[0];
-        if (file) void addImage(file).catch((imageError: unknown) => setError(imageError instanceof Error ? imageError.message : "Could not read the image."));
-        event.currentTarget.value = "";
-      }} />
-      <textarea value={input} onChange={(event) => setInput(event.target.value)} onKeyDown={handleChatKeyDown} maxLength={3000} placeholder={selectedCourse ? `Ask about ${selectedCourse.code} or paste an image…` : "Choose a course first"} disabled={!selectedCourse || loading || historyLoading} />
-      <div className="ai-chat-actions"><button className="ai-chat-attach" type="button" onClick={() => fileInputRef.current?.click()} disabled={!selectedCourse || loading || historyLoading}>Attach image</button><button className="button" type="submit" disabled={!selectedCourse || loading || historyLoading || (!input.trim() && !imageForContext)}>Send <span aria-hidden="true">→</span></button></div>
-    </form>
+      </form>
+    </section>
   </section>;
 }
 
@@ -821,6 +1030,10 @@ export function AiPracticePanel({
         </div>
         <div className="question-card ai-practice-question-card">
           <span className="question-type-label">{question.questionType === "FBQ" ? "FILL IN THE BLANK" : question.questionType === "TF" ? "TRUE / FALSE" : "MULTIPLE CHOICE"}</span>
+          <span className={`ai-source-label ${question.sourceType === "pdf_material" ? "course-notes" : "general-background"}`}>
+            {question.sourceType === "pdf_material" ? "From course notes" : "General background"}
+            {question.sourcePages.length > 0 && <small> · p. {question.sourcePages.join(", ")}</small>}
+          </span>
           <h1>{question.question}</h1>
           {question.questionType === "FBQ" ? <label className="fbq-answer">Your answer<input type="text" autoComplete="off" value={answers[currentQuestion] ?? ""} onChange={(event) => { setAnswers((previous) => ({ ...previous, [currentQuestion]: event.target.value })); setChecked((previous) => ({ ...previous, [currentQuestion]: false })); }} placeholder="Type your answer" /></label> : <div className="answer-options">
             {(["A", "B", "C", "D"] as const).map((letter) => (
@@ -898,6 +1111,9 @@ export function AiPracticePanel({
             : `${item.correctAnswer}. ${item.options[item.correctAnswer as keyof typeof item.options] ?? ""}`;
           return <article className={`ai-practice-review-item ${selected ? (isCorrect ? "correct" : "incorrect") : "unanswered"}`} key={`${index}-${item.question}`}>
             <div className="eyebrow">QUESTION {String(index + 1).padStart(2, "0")} · {selected ? (isCorrect ? "CORRECT" : "INCORRECT") : "UNANSWERED"}</div>
+            <span className={`ai-source-label ${item.sourceType === "pdf_material" ? "course-notes" : "general-background"}`}>
+              {item.sourceType === "pdf_material" ? "From course notes" : "General background"}
+            </span>
             <h3>{item.question}</h3>
             <p><strong>Your answer:</strong> {selectedText}</p>
             <p><strong>Correct answer:</strong> {correctText}</p>

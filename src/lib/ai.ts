@@ -15,6 +15,7 @@ type GenerateOptions = {
   image?: { mimeType: string; data: string };
   responseMimeType?: "text/plain" | "application/json";
   maxOutputTokens?: number;
+  validateJson?: (value: unknown) => boolean;
 };
 
 type UnifiedGenerateOptions = {
@@ -23,16 +24,42 @@ type UnifiedGenerateOptions = {
   jsonMode?: boolean;
   image?: { mimeType: string; data: string };
   maxOutputTokens?: number;
+  validateJson?: (value: unknown) => boolean;
 };
 
-type ProviderResult = { text: string; provider: "groq" | "openrouter" | "gemini" };
+export type AiProvider = "groq" | "openrouter" | "gemini";
+export type ProviderAttempt = { provider: AiProvider; ok: boolean; error?: string };
+export type ProviderResult = { text: string; provider: AiProvider; priority: number; attempts: ProviderAttempt[] };
 
 class ProviderRequestError extends Error {
-  constructor(message: string, public readonly allowsFallback: boolean) {
+  constructor(message: string, public readonly statusCode: number) {
     super(message);
     this.name = "ProviderRequestError";
   }
 }
+
+const DEFAULT_PROVIDER_ORDER: AiProvider[] = ["groq", "openrouter", "gemini"];
+const PROVIDER_KEYS: Record<AiProvider, string> = {
+  groq: "GROQ_API_KEY",
+  openrouter: "OPENROUTER_API_KEY",
+  gemini: "GEMINI_API_KEY",
+};
+const DEFAULT_MODELS: Record<AiProvider, string> = {
+  groq: "openai/gpt-oss-120b",
+  openrouter: "meta-llama/llama-3.3-70b-instruct",
+  gemini: "gemini-3.6-flash",
+};
+const PROVIDER_TIMEOUT_MS = 25_000;
+const MAX_RETRIES = 1;
+const reportedMissingKeys = new Set<string>();
+
+type ProviderConfig = {
+  name: AiProvider;
+  apiKey: string | undefined;
+  keyName: string;
+  model: string;
+  request: (options: UnifiedGenerateOptions) => Promise<string>;
+};
 
 export class AiRouteError extends Error {
   constructor(message: string, public status: number) {
@@ -50,10 +77,17 @@ export function stripMarkdownCodeFences(text: string) {
   return text.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, "$1").trim();
 }
 
-function normalizeProviderText(text: string, jsonMode: boolean) {
+function normalizeProviderText(text: string, options: UnifiedGenerateOptions) {
+  const jsonMode = Boolean(options.jsonMode);
   const normalized = jsonMode ? stripMarkdownCodeFences(text) : text.trim();
   if (!normalized) throw new Error("The AI provider returned an empty response.");
-  if (jsonMode) JSON.parse(normalized);
+  if (jsonMode) {
+    const parsed: unknown = JSON.parse(normalized);
+    if ((!Array.isArray(parsed) && (typeof parsed !== "object" || parsed === null))
+      || (options.validateJson && !options.validateJson(parsed))) {
+      throw new Error("The AI provider returned JSON that did not match the expected response shape.");
+    }
+  }
   return normalized;
 }
 
@@ -71,12 +105,11 @@ async function requestOpenAiCompatible(options: UnifiedGenerateOptions, config: 
   apiKey: string;
   endpoint: string;
   model: string;
-  timeoutMs: number;
   attribution?: boolean;
 }) {
   const response = await fetch(config.endpoint, {
     method: "POST",
-    signal: AbortSignal.timeout(config.timeoutMs),
+    signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
     headers: {
       Authorization: `Bearer ${config.apiKey}`,
       "Content-Type": "application/json",
@@ -98,10 +131,7 @@ async function requestOpenAiCompatible(options: UnifiedGenerateOptions, config: 
     }),
   });
   if (!response.ok) {
-    const allowsFallback = response.status === 429
-      || response.status >= 500
-      || (Boolean(options.image) && (response.status === 400 || response.status === 415));
-    throw new ProviderRequestError(`${config.provider} returned HTTP ${response.status}.`, allowsFallback);
+    throw new ProviderRequestError(`HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ""}.`, response.status);
   }
 
   const result = await response.json() as {
@@ -113,15 +143,15 @@ async function requestOpenAiCompatible(options: UnifiedGenerateOptions, config: 
     : Array.isArray(content)
       ? content.map((part) => part.text ?? "").join("")
       : "";
-  return normalizeProviderText(text, Boolean(options.jsonMode));
+  return normalizeProviderText(text, options);
 }
 
-async function requestGemini(options: UnifiedGenerateOptions, apiKey: string) {
+async function requestGemini(options: UnifiedGenerateOptions, apiKey: string, model: string) {
   const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
     {
       method: "POST",
-      signal: AbortSignal.timeout(20_000),
+      signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         ...(options.systemPrompt?.trim()
@@ -144,13 +174,128 @@ async function requestGemini(options: UnifiedGenerateOptions, apiKey: string) {
     },
   );
   if (!response.ok) {
-    throw new ProviderRequestError(`Gemini returned HTTP ${response.status}.`, false);
+    throw new ProviderRequestError(`HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ""}.`, response.status);
   }
   const result = await response.json() as {
     candidates?: { content?: { parts?: { text?: string }[] } }[];
   };
   const text = result.candidates?.[0]?.content?.parts?.map((part) => part.text ?? "").join("") ?? "";
-  return normalizeProviderText(text, Boolean(options.jsonMode));
+  return normalizeProviderText(text, options);
+}
+
+function orderedProviders(): AiProvider[] {
+  const configured = process.env.AI_PROVIDER_ORDER?.split(",")
+    .map((provider) => provider.trim().toLowerCase())
+    .filter((provider): provider is AiProvider => DEFAULT_PROVIDER_ORDER.includes(provider as AiProvider));
+  if (!configured?.length) return DEFAULT_PROVIDER_ORDER;
+  return [...new Set(configured), ...DEFAULT_PROVIDER_ORDER.filter((provider) => !configured.includes(provider))];
+}
+
+function providerConfigs(): ProviderConfig[] {
+  const groqApiKey = process.env.GROQ_API_KEY?.trim() || undefined;
+  const openRouterApiKey = process.env.OPENROUTER_API_KEY?.trim() || undefined;
+  const geminiApiKey = process.env.GEMINI_API_KEY?.trim() || undefined;
+  const groqModel = process.env.GROQ_MODEL?.trim() || DEFAULT_MODELS.groq;
+  const openRouterModel = process.env.OPENROUTER_MODEL?.trim() || DEFAULT_MODELS.openrouter;
+  const geminiModel = process.env.GEMINI_MODEL?.trim() || DEFAULT_MODELS.gemini;
+  const byName: Record<AiProvider, ProviderConfig> = {
+    groq: {
+      name: "groq",
+      apiKey: groqApiKey,
+      keyName: PROVIDER_KEYS.groq,
+      model: groqModel,
+      request: (requestOptions) => requestOpenAiCompatible(requestOptions, {
+        provider: "groq",
+        apiKey: groqApiKey || "",
+        endpoint: "https://api.groq.com/openai/v1/chat/completions",
+        model: groqModel,
+      }),
+    },
+    openrouter: {
+      name: "openrouter",
+      apiKey: openRouterApiKey,
+      keyName: PROVIDER_KEYS.openrouter,
+      model: openRouterModel,
+      request: (requestOptions) => requestOpenAiCompatible(requestOptions, {
+        provider: "openrouter",
+        apiKey: openRouterApiKey || "",
+        endpoint: "https://openrouter.ai/api/v1/chat/completions",
+        model: openRouterModel,
+        attribution: true,
+      }),
+    },
+    gemini: {
+      name: "gemini",
+      apiKey: geminiApiKey,
+      keyName: PROVIDER_KEYS.gemini,
+      model: geminiModel,
+      request: (requestOptions) => requestGemini(requestOptions, geminiApiKey || "", geminiModel),
+    },
+  };
+  return orderedProviders().map((provider) => byName[provider]);
+}
+
+function safeProviderError(error: unknown, apiKey?: string) {
+  let message = error instanceof Error ? error.message : "request failed";
+  if (apiKey) {
+    message = message.replaceAll(apiKey, "[REDACTED]");
+    message = message.replaceAll(encodeURIComponent(apiKey), "[REDACTED]");
+  }
+  message = message.replace(/((?:key|token|api_key)=)[^&\s]+/gi, "$1[REDACTED]");
+  message = message.replace(/Bearer\s+\S+/gi, "Bearer [REDACTED]");
+  return message.slice(0, 250);
+}
+
+async function requestConfiguredProvider(provider: ProviderConfig, options: UnifiedGenerateOptions) {
+  let retries = 0;
+  while (true) {
+    try {
+      return await provider.request(options);
+    } catch (error) {
+      const retryable = error instanceof ProviderRequestError
+        && (error.statusCode === 429 || error.statusCode >= 500);
+      if (!retryable || retries >= MAX_RETRIES) throw error;
+      retries += 1;
+      console.warn(`[ai] ${provider.name} returned HTTP ${error.statusCode}; retrying once.`);
+    }
+  }
+}
+
+function reportMissingKey(provider: ProviderConfig) {
+  if (reportedMissingKeys.has(provider.keyName)) return;
+  reportedMissingKeys.add(provider.keyName);
+  console.error(`[ai] Missing ${provider.keyName}; ${provider.name} is unavailable.`);
+}
+
+export function getAIProviderConfiguration() {
+  return providerConfigs().map((provider, index) => ({
+    provider: provider.name,
+    priority: index + 1,
+    configured: Boolean(provider.apiKey),
+    model: provider.model,
+  }));
+}
+
+export async function testAIProvider(providerName: AiProvider) {
+  const provider = providerConfigs().find((item) => item.name === providerName);
+  if (!provider) return { provider: providerName, configured: false, ok: false, error: "Unknown provider." };
+  if (!provider.apiKey) {
+    reportMissingKey(provider);
+    return { provider: provider.name, configured: false, ok: false, model: provider.model, error: `${provider.keyName} is not configured.` };
+  }
+  const startedAt = Date.now();
+  try {
+    const response = await requestConfiguredProvider(provider, {
+      systemPrompt: "Reply with OK.",
+      userPrompt: "Test provider availability.",
+      maxOutputTokens: 8,
+    });
+    return { provider: provider.name, configured: true, ok: Boolean(response), model: provider.model, latencyMs: Date.now() - startedAt };
+  } catch (error) {
+    const message = safeProviderError(error, provider.apiKey);
+    console.error(`[ai-health] ${provider.name} provider failed: ${message}`);
+    return { provider: provider.name, configured: true, ok: false, model: provider.model, latencyMs: Date.now() - startedAt, error: message };
+  }
 }
 
 export async function generateAIResponse(options: UnifiedGenerateOptions): Promise<ProviderResult> {
@@ -159,64 +304,32 @@ export async function generateAIResponse(options: UnifiedGenerateOptions): Promi
     ...options,
     systemPrompt: [headingInstruction, options.systemPrompt?.trim()].filter(Boolean).join("\n\n"),
   };
-  const providers: {
-    name: ProviderResult["provider"];
-    apiKey: string | undefined;
-    request: (apiKey: string) => Promise<string>;
-  }[] = [
-    {
-      name: "groq",
-      apiKey: process.env.GROQ_API_KEY?.trim(),
-      request: (apiKey) => requestOpenAiCompatible(options, {
-        provider: "groq",
-        apiKey,
-        endpoint: "https://api.groq.com/openai/v1/chat/completions",
-        model: "llama-3.3-70b-versatile",
-        timeoutMs: 15_000,
-      }),
-    },
-    {
-      name: "openrouter",
-      apiKey: process.env.OPENROUTER_API_KEY?.trim(),
-      request: (apiKey) => requestOpenAiCompatible(options, {
-        provider: "openrouter",
-        apiKey,
-        endpoint: "https://openrouter.ai/api/v1/chat/completions",
-        model: "meta-llama/llama-3.3-70b-instruct:free",
-        timeoutMs: 20_000,
-        attribution: true,
-      }),
-    },
-    {
-      name: "gemini",
-      apiKey: process.env.GEMINI_API_KEY?.trim(),
-      request: (apiKey) => requestGemini(options, apiKey),
-    },
-  ];
-  const failures: string[] = [];
+  const providers = providerConfigs();
+  const attempts: ProviderAttempt[] = [];
 
-  for (const provider of providers) {
+  for (const [index, provider] of providers.entries()) {
     if (!provider.apiKey) {
-      failures.push(`${provider.name}: not configured`);
+      reportMissingKey(provider);
+      const error = `${provider.keyName} is not configured`;
+      attempts.push({ provider: provider.name, ok: false, error });
       continue;
     }
 
     try {
-      return { text: await provider.request(provider.apiKey), provider: provider.name };
+      const text = await requestConfiguredProvider(provider, options);
+      attempts.push({ provider: provider.name, ok: true });
+      return { text, provider: provider.name, priority: index + 1, attempts };
     } catch (error) {
-      const message = error instanceof Error ? error.message : "request failed";
-      failures.push(`${provider.name}: ${message}`);
-      console.warn(`[ai] ${provider.name} provider failed (${message}).`);
-      if (error instanceof ProviderRequestError && !error.allowsFallback) {
-        throw new Error(`${provider.name} could not process the request (${message}).`);
-      }
+      const message = safeProviderError(error, provider.apiKey);
+      attempts.push({ provider: provider.name, ok: false, error: message });
+      console.error(`[ai] ${provider.name} provider failed: ${message}`);
     }
   }
 
   if (providers.every((provider) => !provider.apiKey)) {
     throw new Error("No AI providers are configured. Set GROQ_API_KEY, OPENROUTER_API_KEY, or GEMINI_API_KEY.");
   }
-  throw new Error(`All configured AI providers failed. ${failures.join(" ")}`);
+  throw new Error("All configured AI providers failed.");
 }
 
 function usageWindow(now: Date) {
@@ -246,7 +359,15 @@ async function reserveUsage(userId: string, day: string, expiresAt: Date, limit:
   return updated?.count ?? null;
 }
 
-export async function generateAiResponse({ feature, prompt, systemPrompt, image, responseMimeType = "text/plain", maxOutputTokens = 1024 }: GenerateOptions) {
+export async function generateAiResponse({
+  feature,
+  prompt,
+  systemPrompt,
+  image,
+  responseMimeType = "text/plain",
+  maxOutputTokens = 1024,
+  validateJson,
+}: GenerateOptions) {
   const user = await requireUser();
 
   await connectToDatabase();
@@ -265,10 +386,13 @@ export async function generateAiResponse({ feature, prompt, systemPrompt, image,
       image,
       jsonMode: responseMimeType === "application/json",
       maxOutputTokens,
+      validateJson,
     });
     return {
       text: result.text,
       provider: result.provider,
+      priority: result.priority,
+      attempts: result.attempts,
       usage: { used, limit, remaining: Math.max(0, limit - used), day },
     };
   } catch (error) {

@@ -1,4 +1,5 @@
 import { authenticateUser, publicUser, safeText } from "@/lib/auth";
+import { getStudentRedirect } from "@/lib/auth/redirect";
 
 export async function POST(request: Request) {
   try {
@@ -11,8 +12,10 @@ export async function POST(request: Request) {
     const user = await authenticateUser(identifier, password);
     if (!user) return Response.json({ error: "Invalid username or password." }, { status: 401 });
     return Response.json({
+      ok: true,
       user: publicUser(user),
       requiresEmail: !user.emailVerified,
+      redirectTo: getStudentRedirect(body.next),
     }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     console.error("[auth-login] Error during MongoDB sign-in:", error);

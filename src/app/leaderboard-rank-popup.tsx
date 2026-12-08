@@ -1,31 +1,42 @@
 'use client';
 
-import { Trophy, TrendingUp, X } from "lucide-react";
-import { formatOrdinalRank, type RankMilestoneType } from "@/lib/leaderboard-rank";
+import { Sparkles, TrendingUp, X } from "lucide-react";
+import { useEffect } from "react";
 
-export default function LeaderboardRankPopup({ milestone, currentRank, onViewLeaderboard, onClose }: {
-  milestone: RankMilestoneType;
-  currentRank: number;
+export type LeaderboardPopupEvent = {
+  eventId: string;
+  type: "assigned" | "climbed" | "dropped" | "new_first";
+  title: string;
+  message: string;
+};
+
+export default function LeaderboardRankPopup({ event, onViewLeaderboard, onClose }: {
+  event: LeaderboardPopupEvent;
   onViewLeaderboard: () => void;
   onClose: () => void;
 }) {
-  const message = milestone === "STARTED"
-    ? "You're on the board! Your leaderboard journey has started — attempt more mocks to climb higher."
-    : milestone === "FIRST_PLACE"
-      ? "New #1! You just took 1st place on the leaderboard. Keep attempting mocks to defend your spot!"
-      : `Moving up! You just climbed to ${formatOrdinalRank(currentRank)} position on the leaderboard. Attempt more mocks to rise even higher!`;
+  useEffect(() => {
+    const onKeyDown = (keyboardEvent: KeyboardEvent) => {
+      if (keyboardEvent.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
 
-  return <div className="rank-popup-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-    <section className="rank-popup-card" role="dialog" aria-modal="true" aria-labelledby="rank-popup-title">
-      <button type="button" className="rank-popup-close" aria-label="Close leaderboard update" onClick={onClose}><X size={18}/></button>
-      <span className="rank-popup-icon">{milestone === "STARTED" ? <TrendingUp size={25}/> : <Trophy size={25}/>}</span>
-      <span className="rank-popup-kicker">LEADERBOARD UPDATE</span>
-      <h2 id="rank-popup-title">{milestone === "STARTED" ? "You’re on the board!" : milestone === "FIRST_PLACE" ? "You reached #1!" : "You climbed higher!"}</h2>
-      <p>{message}</p>
-      <div className="rank-popup-actions">
-        <button type="button" className="rank-popup-primary" onClick={onViewLeaderboard}>View Leaderboard</button>
-        <button type="button" className="rank-popup-secondary" onClick={onClose}>Keep Practicing</button>
+  const isClimb = event.type === "climbed";
+  return <div className="rank-popup-backdrop">
+    <section className="rank-popup-card" role="alertdialog" aria-modal="false" aria-labelledby="rank-popup-title" aria-describedby="rank-popup-message">
+      <div className="rank-popup-header">
+        <span className={`rank-popup-icon ${isClimb ? "climb" : ""}`}>
+          {isClimb ? <TrendingUp size={21} aria-hidden="true"/> : <Sparkles size={21} aria-hidden="true"/>}
+        </span>
+        <div className="rank-popup-copy">
+          <h2 id="rank-popup-title">{event.title}</h2>
+          <p id="rank-popup-message">{event.message}</p>
+        </div>
+        <button type="button" className="rank-popup-close" aria-label="Close" onClick={onClose}><X size={17}/></button>
       </div>
+      <button type="button" className="rank-popup-primary" onClick={onViewLeaderboard}>View leaderboard →</button>
     </section>
   </div>;
 }

@@ -10,12 +10,14 @@ import {
   verifyPendingIdentityToken,
 } from "@/lib/auth/pending-identity";
 import { getPublicOrigin } from "@/lib/public-origin";
+import { getStudentRedirect, getSafeStudentRedirect } from "@/lib/auth/redirect";
 
 export async function GET(request: NextRequest) {
   const url = new URL(request.url);
   const origin = getPublicOrigin(request);
   const code = url.searchParams.get("code");
   const next = url.searchParams.get("next");
+  const redirectTo = getStudentRedirect(next);
   let supabaseResponse = NextResponse.next({ request });
 
   const redirectWithCookies = (path: string) => {
@@ -23,7 +25,15 @@ export async function GET(request: NextRequest) {
     supabaseResponse.cookies.getAll().forEach((cookie) => response.cookies.set(cookie));
     return response;
   };
-  const errorRedirect = () => redirectWithCookies("/login?error=google");
+  const errorRedirect = () => {
+    const loginUrl = new URL("/login", origin);
+    loginUrl.searchParams.set("error", "google");
+    const safeNext = getSafeStudentRedirect(next);
+    if (safeNext) loginUrl.searchParams.set("next", safeNext);
+    const response = NextResponse.redirect(loginUrl);
+    supabaseResponse.cookies.getAll().forEach((cookie) => response.cookies.set(cookie));
+    return response;
+  };
 
   if (!code) return errorRedirect();
 
@@ -197,13 +207,14 @@ export async function GET(request: NextRequest) {
       await user.save();
       await createSession(user._id.toString());
       await clearSupabaseIdentitySession();
-      return redirectWithCookies("/dashboard");
+      return redirectWithCookies(redirectTo);
     }
 
     const pendingToken = createPendingIdentityToken({
       kind: "google",
       email,
       supabaseUserId: authUser.id,
+      redirectTo,
     });
     await clearSupabaseIdentitySession();
     const response = redirectWithCookies("/onboarding");

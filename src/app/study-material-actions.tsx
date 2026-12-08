@@ -27,7 +27,9 @@ export function StudyMaterialActions({ course, variant }: { course: CourseStudyM
     {documents.map(({ label, url, type }) => {
       const available = Boolean(url?.trim() && course.id);
       return <button
-        className={`student-material-action ${available ? "available" : "unavailable"}${isCourseCard && label === "Summary" ? " course-card-summary" : ""}`}
+        className={isCourseCard
+          ? `course-card-download-btn ${available ? "available" : "unavailable"}${label === "Summary" ? " course-card-summary" : ""}`
+          : `student-material-action ${available ? "available" : "unavailable"}`}
         type="button"
         key={label}
         disabled={!available}
@@ -37,8 +39,8 @@ export function StudyMaterialActions({ course, variant }: { course: CourseStudyM
       >
         {isCourseCard ? (
           <>
-            <span className="student-material-action-label">
-              {available && <span aria-hidden="true">↓</span>}
+            <span className="course-card-download-label">
+              {available && <span className="course-card-download-arrow" aria-hidden="true">↓</span>}
               <span>{label === "Course Material" ? "Course material" : label}</span>
             </span>
             {!available && <small>Unavailable</small>}

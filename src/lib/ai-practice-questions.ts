@@ -5,6 +5,8 @@ export type GeneratedPracticeQuestion = {
   options: Record<"A" | "B" | "C" | "D", string>;
   correctAnswer: string;
   explanation: string;
+  sourceType?: "pdf_material" | "academic_fallback";
+  sourcePages?: number[];
 };
 export type AiPracticeQuestion = Omit<GeneratedPracticeQuestion, "questionType"> & {
   questionType: "MCQ" | "FBQ" | "TF";

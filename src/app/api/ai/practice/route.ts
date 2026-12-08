@@ -5,6 +5,7 @@ import { requireUser } from "@/lib/auth";
 import { aiErrorResponse, aiText, generateAiResponse } from "@/lib/ai";
 import { prepareAiPracticeQuestions, type GeneratedPracticeQuestion } from "@/lib/ai-practice-questions";
 import { MCQ_QUALITY_AUDIT_RULES } from "@/lib/mcq-quality-rules";
+import { getRelevantCourseMaterialChunks } from "@/lib/course-material-jobs";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -22,6 +23,12 @@ export async function POST(request: Request) {
 
     const topic = aiText(body.topic, 300);
     if (!topic) return Response.json({ error: "Provide a topic for practice questions." }, { status: 400 });
+    const sourceChunks = await getRelevantCourseMaterialChunks(courseId.toString(), topic);
+    const hasPdfContext = sourceChunks.length > 0;
+    const validPages = new Set(sourceChunks.flatMap((chunk) => [chunk.pageStart, chunk.pageEnd]));
+    const courseMaterialContext = sourceChunks.map((chunk) =>
+      `[${chunk.kind === "summary" ? "Summary PDF" : "Course material PDF"}, page ${chunk.pageStart}${chunk.pageEnd === chunk.pageStart ? "" : `-${chunk.pageEnd}`}]\n${chunk.text}`,
+    ).join("\n\n");
 
     const count = Number(body.count ?? 10);
     if (![10, 20, 30, 40, 50].includes(count)) {
@@ -49,11 +56,15 @@ export async function POST(request: Request) {
         "You are an expert academic exam question generator and independent factual auditor for NOUN course materials.",
         MCQ_QUALITY_AUDIT_RULES,
         `Create exactly ${count} original ${difficulty} practice questions about the supplied topic. ${typeInstructions}`,
-        "Return only valid JSON with this shape: {\"questions\":[{\"questionType\":\"MCQ\"|\"TF\",\"question\":string,\"options\":{\"A\":string,\"B\":string,\"C\":string,\"D\":string},\"correctAnswer\":\"A\"|\"B\"|\"C\"|\"D\",\"explanation\":string}]}",
+        "Return only valid JSON with this shape: {\"questions\":[{\"questionType\":\"MCQ\"|\"TF\",\"question\":string,\"options\":{\"A\":string,\"B\":string,\"C\":string,\"D\":string},\"correctAnswer\":\"A\"|\"B\"|\"C\"|\"D\",\"explanation\":string,\"sourceType\":\"pdf_material\"|\"academic_fallback\",\"sourcePages\":number[]}]}",
         "For TF questions set options A and B to exactly True and False, leave C and D empty strings, and use correctAnswer A or B. For MCQs provide four distinct, non-empty, category-matched options and set correctAnswer to the independently verified answer letter.",
         "For EXCEPT/NOT MCQs, exactly three options must be valid positive examples of the requested category and the keyed answer must be the single exception.",
         "Every answer must be factually verified and uniquely defensible. Do not copy known exam questions. Avoid Markdown asterisks in explanations.",
         "These are suggestions only; do not create or modify a CBT attempt or question bank.",
+        hasPdfContext
+          ? "Use the supplied PDF chunks as the primary source. Set sourceType to pdf_material and sourcePages only to page numbers shown in the chunks."
+          : "No relevant extracted course PDF text matched this topic. Use established academic background only, set sourceType to academic_fallback, and set sourcePages to [].",
+        `Course PDF context:\n<course_materials>\n${courseMaterialContext || "No relevant extracted course-PDF text is available."}\n</course_materials>`,
         `Course: ${course.code} — ${course.title}`,
         `Topic: <student_input>${topic}</student_input>`,
       ].join("\n\n"),
@@ -77,6 +88,11 @@ export async function POST(request: Request) {
       return typeof question.question === "string"
         && question.question.trim().length > 0
         && (questionType === "MCQ" || isTrueFalse)
+        && question.sourceType === (hasPdfContext ? "pdf_material" : "academic_fallback")
+        && Array.isArray(question.sourcePages)
+        && (hasPdfContext
+          ? question.sourcePages.length > 0 && question.sourcePages.every((page) => typeof page === "number" && validPages.has(page))
+          : question.sourcePages.length === 0)
         && !!options
         && (isTrueFalse
           ? options.A === "True" && options.B === "False" && options.C === "" && options.D === "" && ["A", "B"].includes(String(question.correctAnswer))
@@ -94,6 +110,8 @@ export async function POST(request: Request) {
       options: Record<"A" | "B" | "C" | "D", string>;
       correctAnswer: string;
       explanation: string;
+      sourceType: "pdf_material" | "academic_fallback";
+      sourcePages: number[];
     }[];
     const actualTfCount = generatedQuestions.filter((question) => question.questionType === "TF").length;
     if (actualTfCount !== trueFalseCount) {
@@ -116,6 +134,9 @@ export async function POST(request: Request) {
           courseId: course._id,
           type: "AI_PRACTICE",
           topic,
+          aiProvider: result.provider,
+          aiPriority: result.priority,
+          aiAttempts: result.attempts,
           totalQuestions: count,
           timeLimit: count,
           expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
@@ -134,6 +155,10 @@ export async function POST(request: Request) {
             optionC: question.options.C || null,
             optionD: question.options.D || null,
             explanation: question.explanation,
+            sourceType: question.sourceType,
+            aiProvider: result.provider,
+            aiPriority: result.priority,
+            sourcePages: question.sourcePages,
           },
         })), { session });
         attemptId = attempt._id.toString();

@@ -1,6 +1,7 @@
 import { connectToDatabase } from "@/db";
-import { Course, objectIdOrNull, withId } from "@/db/models";
+import { AiSummaryJob, Course, CourseMaterialChunk, CourseMaterialJob, objectIdOrNull, withId } from "@/db/models";
 import { requireAdmin } from "@/lib/auth";
+import { queueCourseMaterialExtraction } from "@/lib/course-material-jobs";
 
 const BUCKET = "study-materials";
 type MaterialType = "material" | "summary";
@@ -64,7 +65,11 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     await connectToDatabase();
     const course = await Course.findById(courseId).lean();
     if (!course) return Response.json({ error: "Course not found." }, { status: 404 });
-    return Response.json({ course: withId(course) });
+    const [extractionJobs, aiSummaryJob] = await Promise.all([
+      CourseMaterialJob.find({ courseId }).lean(),
+      AiSummaryJob.findOne({ courseId }).lean(),
+    ]);
+    return Response.json({ course: withId(course), extractionJobs, aiSummaryJob });
   } catch (error) {
     console.error("[study-materials] Could not load course materials.", error);
     return Response.json({ error: "Could not load course materials." }, { status: 500 });
@@ -176,7 +181,13 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       { new: true, runValidators: true },
     ).lean();
     if (!updated) return Response.json({ error: "Course not found." }, { status: 404 });
-    return Response.json({ course: withId(updated) });
+    const extraction = await queueCourseMaterialExtraction(courseId.toString(), body.type, expectedUrl.toString());
+    await AiSummaryJob.updateOne(
+      { courseId },
+      { $set: { status: "pending", sourceMaterialUrl: updated.materialPdfUrl ?? null, sourceSummaryUrl: updated.summaryPdfUrl ?? null, error: null, updatedAt: new Date() } },
+      { upsert: true, setDefaultsOnInsert: true },
+    );
+    return Response.json({ course: withId(updated), extraction });
   } catch (error) {
     console.error("[study-materials] Could not save course PDF URL.", error);
     return Response.json({ error: "Could not save the PDF URL." }, { status: 500 });
@@ -222,6 +233,10 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
       }
     }
     await Course.updateOne({ _id: courseId }, { $unset: { [fieldForType(body.type)]: "" } });
+    await Promise.all([
+      CourseMaterialChunk.deleteMany({ courseId, kind: body.type }),
+      CourseMaterialJob.deleteOne({ courseId, kind: body.type }),
+    ]);
     return Response.json({ deleted: true });
   } catch (error) {
     console.error("[study-materials] Could not delete course PDF.", error);

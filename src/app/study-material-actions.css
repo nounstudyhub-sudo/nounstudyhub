@@ -9,19 +9,21 @@
 .guest-courses .course-card p { min-height:0; }
 .guest-courses .course-card-meta { margin-top:16px; padding-top:12px; }
 .guest-courses .course-card-actions { margin-top:12px; }
-.student-material-actions.course-card-material-actions { grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:10px; margin-top:12px; }
-.course-card-material-actions .student-material-action { box-sizing:border-box; display:flex; width:100%; min-width:0; height:40px; min-height:40px; align-items:center; justify-content:center; gap:0; padding:0 10px; border:1.5px solid #0f8d5d; border-radius:12px; font-family:inherit; font-size:13px; font-weight:600; line-height:1.2; text-align:center; white-space:nowrap; }
-.course-card-material-actions .student-material-action-label { display:flex; min-width:0; align-items:center; justify-content:center; gap:6px; overflow:visible; font-size:inherit; line-height:inherit; text-overflow:clip; white-space:nowrap; }
-.course-card-material-actions .student-material-action-label > span:first-child { flex:0 0 auto; font-size:15px; line-height:1; }
-.course-card-material-actions .student-material-action-label > span:last-child { overflow:visible; font-size:inherit; font-weight:inherit; line-height:inherit; text-overflow:clip; white-space:nowrap; }
-.course-card-material-actions .student-material-action.available { border-color:#0f8d5d; background:#0f8d5d; color:#fff; box-shadow:0 2px 6px rgba(15,141,93,.18); cursor:pointer; }
-.course-card-material-actions .student-material-action.available:hover { border-color:#0b6e48; background:#0b6e48; color:#fff; }
-.course-card-material-actions .student-material-action.course-card-summary.available { border:1.5px solid #0f8d5d; background:#fff; color:#0f8d5d; box-shadow:none; }
-.course-card-material-actions .student-material-action.course-card-summary.available:hover { background:#f0f8f2; color:#0f8d5d; }
-.course-card-material-actions .student-material-action:focus-visible { outline:2px solid #0f8d5d; outline-offset:2px; }
-.course-card-material-actions .student-material-action.unavailable { flex-direction:column; gap:0; padding:0; border:1px solid #e3e9e5; background:#f3f6f4; color:#9aa89f; box-shadow:none; cursor:not-allowed; opacity:1; }
-.course-card-material-actions .student-material-action.unavailable:hover { border-color:#e3e9e5; background:#f3f6f4; color:#9aa89f; }
-.course-card-material-actions .student-material-action.unavailable small { color:inherit; font-size:11px; font-weight:400; line-height:1.2; }
+.student-material-actions.course-card-material-actions { grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:8px; margin-top:12px; }
+.course-card-download-btn { box-sizing:border-box; display:flex; width:100%; min-width:0; height:36px; min-height:36px; max-height:36px; align-items:center; justify-content:center; gap:5px; padding:0 10px; border:1px solid #0f8d5d; border-radius:10px; background:#0f8d5d; color:#fff; box-shadow:none; font-family:inherit; font-size:12px; font-weight:600; line-height:1.1; text-align:center; white-space:nowrap; cursor:pointer; }
+.course-card-download-label { display:flex; min-width:0; align-items:center; justify-content:center; gap:5px; overflow:visible; font-size:12px; font-weight:600; line-height:1.1; white-space:nowrap; }
+.course-card-download-label > span { flex:0 0 auto; overflow:visible; font-size:inherit; font-weight:inherit; line-height:inherit; white-space:nowrap; }
+.course-card-download-label > .course-card-download-arrow { font-size:14px; line-height:1; }
+.course-card-download-btn.available:hover { border-color:#0b6e48; background:#0b6e48; color:#fff; }
+.course-card-download-btn.course-card-summary.available { border:1.5px solid #0f8d5d; background:#fff; color:#0f8d5d; }
+.course-card-download-btn.course-card-summary.available:hover { background:#f0f8f2; color:#0f8d5d; }
+.course-card-download-btn:focus-visible { outline:2px solid #0f8d5d; outline-offset:2px; }
+.course-card-download-btn.unavailable { flex-direction:column; gap:0; border:1px solid #e3e9e5; background:#f3f6f4; color:#9aa89f; box-shadow:none; cursor:not-allowed; opacity:1; }
+.course-card-download-btn.unavailable:hover { border-color:#e3e9e5; background:#f3f6f4; color:#9aa89f; }
+.course-card-download-btn.unavailable small { color:inherit; font-size:10px; font-weight:400; line-height:1.1; }
+@media (max-width:360px) {
+  .course-card-download-btn { padding-right:8px; padding-left:8px; }
+}
 .student-materials-library { min-height:100vh; padding-bottom:60px; }
 .student-materials-header { padding:42px 0 22px; }
 .student-materials-header h1 { margin:8px 0; color:#24372a; font-size:clamp(28px,5vw,42px); letter-spacing:-.06em; }

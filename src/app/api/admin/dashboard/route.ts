@@ -7,17 +7,21 @@ export async function GET() {
   try {
     await requireAdmin();
     await connectToDatabase();
-    const [userCount, courseCount, questionCount, attemptCount, pendingCount, pendingFlagCount, recentUserRows, importRows, requestRows] = await Promise.all([
+    const pendingFlagStatuses = ["pending", "raw_student_flag", "ready_for_approval"];
+    const [userCount, courseCount, questionCount, attemptCount, pendingCount, pendingFlagCount, pendingAiAuditCount, recentUserRows, importRows, pendingRequestRows, resolvedRequestRows] = await Promise.all([
       User.countDocuments({ role: "student" }),
       Course.countDocuments(),
       Question.countDocuments(),
       MockAttempt.countDocuments(),
       CourseRequest.countDocuments({ status: "Pending" }),
-      FlaggedQuestion.countDocuments({ status: "pending" }),
+      FlaggedQuestion.countDocuments({ status: { $in: pendingFlagStatuses } }),
+      FlaggedQuestion.countDocuments({ status: { $in: pendingFlagStatuses }, origin: "AI_ANALYZED" }),
       User.find({ role: "student" }).sort({ createdAt: -1 }).limit(5).lean(),
       AdminImport.find().sort({ createdAt: -1 }).limit(5).populate("courseId").populate("bankId").lean(),
-      CourseRequest.find().sort({ createdAt: -1 }).limit(20).populate("userId", "username").lean(),
+      CourseRequest.find({ status: "Pending" }).sort({ createdAt: -1 }).limit(3).populate("userId", "username").lean(),
+      CourseRequest.find({ status: { $in: ["Approved", "Declined"] } }).sort({ createdAt: -1 }).limit(3).populate("userId", "username").lean(),
     ]);
+    const requestRows = [...pendingRequestRows, ...resolvedRequestRows];
     const recentUsers = recentUserRows.map(withId);
     const imports = importRows.map((row) => {
       const course = row.courseId as unknown as { _id: unknown };
@@ -28,7 +32,21 @@ export async function GET() {
       const user = row.userId as unknown as { _id: unknown };
       return { request: { ...withId(row), userId: idString(user._id) }, user: withId(user) };
     });
-    return Response.json({ stats: { users: userCount, courses: courseCount, questions: questionCount, attempts: attemptCount, pending: pendingCount, flaggedPending: pendingFlagCount }, recentUsers, imports, requests });
+    return Response.json({
+      stats: {
+        users: userCount,
+        courses: courseCount,
+        questions: questionCount,
+        attempts: attemptCount,
+        pending: pendingCount,
+        flaggedPending: pendingFlagCount,
+        flaggedAiAudit: pendingAiAuditCount,
+        flaggedStudentReport: Math.max(0, pendingFlagCount - pendingAiAuditCount),
+      },
+      recentUsers,
+      imports,
+      requests,
+    });
   } catch (error) {
     if (error instanceof AdminAuthorizationError) {
       return Response.json({ error: "Admin access required." }, { status: error.status });

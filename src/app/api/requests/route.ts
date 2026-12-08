@@ -1,6 +1,7 @@
 import { connectToDatabase } from "@/db";
-import { Course, CourseRequest, Notification, withId } from "@/db/models";
+import { Course, CourseRequest, withId } from "@/db/models";
 import { requireUser, safeText } from "@/lib/auth";
+import { createNotification } from "@/lib/notifications";
 
 export async function GET() {
   try {
@@ -24,7 +25,21 @@ export async function POST(request: Request) {
     if (existingCourse) return Response.json({ error: "This course is already on the database" }, { status: 409 });
     const requestText = `${courseCode} ${courseTitle}`.slice(0, 120);
     const created = await CourseRequest.create({ userId: user.id, requestText, courseCode, courseTitle });
-    await Notification.create({ userId: null, type: "admin", message: `${user.username} requested ${courseCode} ${courseTitle}`, link: "/admin/requested-courses" }).catch(() => undefined);
+    await createNotification("course-request", {
+      recipientType: "admin",
+      recipientId: null,
+      type: "course_requested",
+      title: "Course requested",
+      message: `${user.username} requested ${courseCode} ${courseTitle}`,
+      link: `/admin/requested-courses?requestId=${created._id.toString()}`,
+      meta: {
+        requestId: created._id,
+        studentId: user._id,
+        username: user.username,
+        courseCode,
+        courseTitle,
+      },
+    });
     return Response.json({ request: withId(created.toObject()) }, { status: 201 });
   } catch { return Response.json({ error: "Could not submit your request." }, { status: 500 }); }
 }
