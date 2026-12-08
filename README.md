@@ -42,7 +42,7 @@ Student usernames, passwords, profiles, and study data are stored in MongoDB. Su
 
 ### Study-material PDF storage
 
-To enable Admin → Study materials, create a **private** Supabase Storage bucket named `study-materials` and configure `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in the server environment. The service-role key is used only by server routes to authorize and create short-lived signed upload/download URLs and must never be exposed as a `NEXT_PUBLIC_` variable. Student PDF downloads require a MongoDB app session.
+To enable Admin → Study materials, create a **private** Supabase Storage bucket named `study-materials` and configure `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in the server environment. The service-role key is used only by server routes to authorize and create short-lived signed upload/download URLs and must never be exposed as a `NEXT_PUBLIC_` variable. Public course APIs expose PDF availability only, never storage URLs. Student PDF downloads require a MongoDB app session; unauthenticated download requests receive HTTP 401.
 
 Configure `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` in `.env.local` and Render to enable Google sign-in and email verification. Student middleware does not call Supabase or read the `profiles` table.
 

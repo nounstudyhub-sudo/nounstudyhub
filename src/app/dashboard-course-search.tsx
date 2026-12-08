@@ -44,7 +44,7 @@ export default function DashboardCourseSearch({ courses }: { courses: Course[] }
       .slice(0, 6);
   }, [courses, normalizedQuery]);
   const results = query === debouncedQuery ? matchingCourses : [];
-  const allResultsHref = `/courses/all?q=${encodeURIComponent(query.trim())}`;
+  const allResultsHref = `/courses?search=${encodeURIComponent(query.trim())}`;
   const activeDescendant = highlightedIndex >= 0 && results[highlightedIndex]
     ? `${listboxId}-option-${highlightedIndex}`
     : undefined;
@@ -94,7 +94,7 @@ export default function DashboardCourseSearch({ courses }: { courses: Course[] }
       event.preventDefault();
       const selected = results[highlightedIndex];
       closeDropdown();
-      router.push(selected ? `/courses/${encodeURIComponent(selected.id)}` : allResultsHref);
+      router.push(selected ? `/courses/${encodeURIComponent(selected.code)}` : allResultsHref);
     }
   }
 
@@ -104,7 +104,7 @@ export default function DashboardCourseSearch({ courses }: { courses: Course[] }
       className={styles.wrapper}
       onBlur={(event) => {
         const nextTarget = event.relatedTarget;
-        if (!(nextTarget instanceof Node) || !event.currentTarget.contains(nextTarget)) closeDropdown();
+        if (nextTarget instanceof Node && !event.currentTarget.contains(nextTarget)) closeDropdown();
       }}
     >
       <div className={styles.searchBar}>
@@ -138,7 +138,6 @@ export default function DashboardCourseSearch({ courses }: { courses: Course[] }
             type="button"
             className={styles.clearButton}
             aria-label="Clear search"
-            onPointerDown={(event) => event.preventDefault()}
             onClick={() => {
               setQuery("");
               setDebouncedQuery("");
@@ -158,7 +157,6 @@ export default function DashboardCourseSearch({ courses }: { courses: Course[] }
         role="listbox"
         aria-label="Course search results"
         hidden={!open || !query.trim()}
-        onPointerDown={(event) => event.preventDefault()}
       >
         {query !== debouncedQuery ? (
           <div className={styles.noResults} role="status">Searching courses…</div>
@@ -168,7 +166,7 @@ export default function DashboardCourseSearch({ courses }: { courses: Course[] }
               <Link
                 key={course.id}
                 id={`${listboxId}-option-${index}`}
-                href={`/courses/${encodeURIComponent(course.id)}`}
+                href={`/courses/${encodeURIComponent(course.code)}`}
                 role="option"
                 aria-selected={highlightedIndex === index}
                 className={`${styles.resultRow}${highlightedIndex === index ? ` ${styles.highlighted}` : ""}`}

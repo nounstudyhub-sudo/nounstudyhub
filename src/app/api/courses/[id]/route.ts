@@ -6,11 +6,13 @@ export const dynamic = "force-dynamic";
 
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const courseId = objectIdOrNull(id);
-  if (!courseId) return Response.json({ error: "Course not found." }, { status: 404 });
+  const requestedCourseId = objectIdOrNull(id);
   await connectToDatabase();
-  const course = await Course.findById(courseId).lean();
+  const course = requestedCourseId
+    ? await Course.findById(requestedCourseId).lean()
+    : await Course.findOne({ code: id.trim().toUpperCase() }).lean();
   if (!course) return Response.json({ error: "Course not found." }, { status: 404 });
+  const courseId = course._id;
   const user = await getCurrentUser();
   const [bankRows, moduleRows, questionCount, bankCounts] = await Promise.all([
     QuestionBank.find({ courseId }).sort({ year: 1 }).lean(),
@@ -31,5 +33,17 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   const banks = bankRows.map((bank) => ({ ...withId(bank), questionCount: countByBank.get(String(bank._id)) ?? 0 }));
   const modules = moduleRows.map((module) => ({ ...withId(module), units: summariesByModule.get(String(module._id)) ?? [] }));
   const favorite = user ? Boolean(await Favorite.exists({ userId: user.id, courseId })) : false;
-  return Response.json({ course: { ...withId(course), questionCount, favorite }, banks, modules });
+  const { materialPdfUrl, summaryPdfUrl, ...publicCourse } = withId(course);
+  return Response.json({
+    course: {
+      ...publicCourse,
+      questionCount,
+      favorite,
+      hasMaterialPdf: Boolean(materialPdfUrl?.trim()),
+      hasSummaryPdf: Boolean(summaryPdfUrl?.trim()),
+      isAuthenticated: Boolean(user),
+    },
+    banks,
+    modules,
+  });
 }

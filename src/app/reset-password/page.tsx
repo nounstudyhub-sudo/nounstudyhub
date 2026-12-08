@@ -1,100 +1,109 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type FormEvent } from "react";
+import { Suspense, useEffect, useState, type FormEvent } from "react";
+import { useSearchParams } from "next/navigation";
 import AuthPageFrame from "../auth/auth-page-frame";
 import PasswordInput from "../auth/password-input";
-import { normalizeMatriculationNumber } from "@/lib/student-profile";
+import { createClient } from "@/lib/supabase/client";
 
-type RecoveryMode = "verify" | "update";
+type RecoveryStatus = "checking" | "active" | "invalid";
 
-export default function ResetPasswordPage() {
-  const [mode, setMode] = useState<RecoveryMode>("verify");
-  const [username, setUsername] = useState("");
-  const [matriculationNumber, setMatriculationNumber] = useState("");
-  const [password, setPassword] = useState("");
+function ResetPasswordForm() {
+  const searchParams = useSearchParams();
+  const isRecoveryRedirect = searchParams.get("recovery") === "1";
+  const [recoveryStatus, setRecoveryStatus] = useState<RecoveryStatus>("checking");
+  const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
 
-  async function verifyAccount(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setError("");
-    setBusy(true);
-    try {
-      const response = await fetch("/api/auth/recover", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          username: username.trim().toLowerCase(),
-          matriculationNumber: normalizeMatriculationNumber(matriculationNumber),
-          verifyOnly: true,
-        }),
+  useEffect(() => {
+    let active = true;
+    if (!isRecoveryRedirect) return () => { active = false; };
+
+    const supabase = createClient();
+    supabase.auth.getSession()
+      .then(({ data, error: sessionError }) => {
+        if (active) setRecoveryStatus(!sessionError && data.session ? "active" : "invalid");
+      })
+      .catch(() => {
+        if (active) setRecoveryStatus("invalid");
       });
-      const result = await response.json().catch(() => ({})) as { error?: string };
-      if (!response.ok) throw new Error(result.error || "Those account details could not be verified.");
-      setMode("update");
-    } catch (verificationError) {
-      setError(verificationError instanceof Error ? verificationError.message : "Could not verify the account.");
-    } finally {
-      setBusy(false);
-    }
-  }
 
-  async function updatePassword(event: FormEvent<HTMLFormElement>) {
+    return () => { active = false; };
+  }, [isRecoveryRedirect]);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
-    if (password.length < 8) {
+
+    if (newPassword.length < 8) {
       setError("New password must be at least 8 characters.");
       return;
     }
-    if (password !== confirmPassword) {
+    if (newPassword !== confirmPassword) {
       setError("Passwords do not match.");
       return;
     }
+
     setBusy(true);
     try {
-      const response = await fetch("/api/auth/recover", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          username: username.trim().toLowerCase(),
-          matriculationNumber: normalizeMatriculationNumber(matriculationNumber),
-          newPassword: password,
-          confirmPassword,
-        }),
-      });
-      const result = await response.json().catch(() => ({})) as { error?: string };
-      if (!response.ok) throw new Error(result.error || "Could not update your password.");
-      window.location.assign("/dashboard");
+      const supabase = createClient();
+      const { data, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError || !data.session) {
+        setRecoveryStatus("invalid");
+        return;
+      }
+
+      const { error: updateError } = await supabase.auth.updateUser({ password: newPassword });
+      if (updateError) throw updateError;
+      window.location.assign("/login?reset=success");
     } catch (updateError) {
-      setError(updateError instanceof Error ? updateError.message : "Could not update your password.");
+      setError(updateError instanceof Error ? updateError.message : "Could not update your password. Request a new reset link.");
+    } finally {
       setBusy(false);
     }
   }
 
   return <AuthPageFrame
     kicker="ACCOUNT RECOVERY"
-    title={mode === "verify" ? "Reset your password." : "Choose a new password."}
-    subtitle={mode === "verify"
-      ? "Confirm your username and matriculation number to reset your existing account password."
-      : "Choose a password with at least 8 characters."}
+    title="Create a new password."
+    subtitle="Choose a new password with at least 8 characters."
   >
-    {mode === "verify" ? (
-      <form className="auth-form" onSubmit={(event) => void verifyAccount(event)}>
-        <label>Username<input autoComplete="username" required value={username} onChange={(event) => setUsername(event.target.value)} /></label>
-        <label>Matriculation number<input required value={matriculationNumber} onChange={(event) => setMatriculationNumber(event.target.value)} placeholder="e.g. NOU123456789" /></label>
-        {error && <p className="form-error" role="alert">{error}</p>}
-        <button className="button full-button" type="submit" disabled={busy}>{busy ? "Verifying…" : "Continue"}</button>
-      </form>
+    {!isRecoveryRedirect || recoveryStatus === "invalid" ? (
+      <div className="auth-form">
+        <p className="form-error" role="alert">This reset link has expired or is invalid.</p>
+        <Link className="button full-button" href="/forgot-password">Request a new link</Link>
+      </div>
+    ) : recoveryStatus === "checking" ? (
+      <p className="auth-sub" role="status">Verifying your password reset link…</p>
     ) : (
-      <form className="auth-form" onSubmit={(event) => void updatePassword(event)}>
-        <label>New password<PasswordInput autoComplete="new-password" required minLength={8} value={password} onChange={(event) => setPassword(event.target.value)} /></label>
-        <label>Confirm new password<PasswordInput autoComplete="new-password" required minLength={8} value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} /></label>
+      <form className="auth-form" onSubmit={(event) => void submit(event)}>
+        <label>New password<PasswordInput
+          autoComplete="new-password"
+          required
+          minLength={8}
+          value={newPassword}
+          onChange={(event) => setNewPassword(event.target.value)}
+        /></label>
+        <label>Confirm new password<PasswordInput
+          autoComplete="new-password"
+          required
+          minLength={8}
+          value={confirmPassword}
+          onChange={(event) => setConfirmPassword(event.target.value)}
+        /></label>
         {error && <p className="form-error" role="alert">{error}</p>}
-        <button className="button full-button" type="submit" disabled={busy}>{busy ? "Updating…" : "Update password"}</button>
+        <button className="button full-button" type="submit" disabled={busy}>{busy ? "Updating password..." : "Update password"}</button>
       </form>
     )}
     <div className="auth-switch"><p><Link href="/login">← Back to log in</Link></p></div>
   </AuthPageFrame>;
+}
+
+export default function ResetPasswordPage() {
+  return <Suspense fallback={<main className="auth-page" role="status">Verifying your password reset link…</main>}>
+    <ResetPasswordForm/>
+  </Suspense>;
 }

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { StudyMaterialActions } from "./study-material-actions";
 
 type Course = {
   id: string;
@@ -11,6 +12,9 @@ type Course = {
   questionCount: number;
   moduleCount?: number;
   favorite?: boolean;
+  hasMaterialPdf?: boolean;
+  hasSummaryPdf?: boolean;
+  isAuthenticated?: boolean;
 };
 
 type CourseDetails = {
@@ -65,6 +69,7 @@ export default function CourseDetailsView({
   const current = loaded?.courseId === courseId ? loaded : null;
   const details = current?.data;
   const course = details?.course ?? initialCourse;
+  const resolvedCourseId = details?.course.id ?? courseId;
   const favorite = favoriteOverride ?? details?.course.favorite ?? initialCourse?.favorite ?? false;
   const banks = details?.banks.filter((bank) => bank.questionCount > 0) ?? [];
 
@@ -74,7 +79,7 @@ export default function CourseDetailsView({
     if (onFavorite) {
       await onFavorite(nextFavorite);
     } else {
-      const response = await fetch(`/api/courses/${encodeURIComponent(courseId)}/favorite`, {
+      const response = await fetch(`/api/courses/${encodeURIComponent(resolvedCourseId)}/favorite`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ favorite: nextFavorite }),
@@ -162,6 +167,18 @@ export default function CourseDetailsView({
             </nav>
           </section>
 
+          {details && (
+            <section className="course-detail-card">
+              <div className="course-section-heading">
+                <div>
+                  <h2>Study materials</h2>
+                  <p>Course PDFs available for this course.</p>
+                </div>
+              </div>
+              <StudyMaterialActions course={details.course} />
+            </section>
+          )}
+
           <section className="course-detail-card">
             <div className="course-section-heading">
               <div>
@@ -186,7 +203,7 @@ export default function CourseDetailsView({
                       <span className="module-number">{String(index + 1).padStart(2, "0")}</span>
 
                       <div className="module-row-content">
-                        <Link href={`/courses/${courseId}/modules/${module.id}`} className="module-expand">
+                        <Link href={`/courses/${encodeURIComponent(details.course.id)}/modules/${module.id}`} className="module-expand">
                           <strong>{module.title}</strong>
                           <small>{module.units.length} units</small>
                         </Link>

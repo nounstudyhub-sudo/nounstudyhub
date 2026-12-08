@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { StudyMaterialActions, type CourseStudyMaterials } from "../study-material-actions";
 import PublicHeader from "../public-header";
 import SiteFooter from "../site-footer";
@@ -17,8 +18,22 @@ type Course = CourseStudyMaterials & {
 };
 
 export default function CoursesPage() {
+  return (
+    <Suspense fallback={<div className="course-loading" role="status">Loading courses…</div>}>
+      <CoursesPageQuery />
+    </Suspense>
+  );
+}
+
+function CoursesPageQuery() {
+  const searchParams = useSearchParams();
+  const initialQuery = searchParams.get("search") ?? "";
+  return <CoursesPageContent key={initialQuery} initialQuery={initialQuery} />;
+}
+
+function CoursesPageContent({ initialQuery }: { initialQuery: string }) {
   const [courses, setCourses] = useState<Course[]>([]);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(initialQuery);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -111,7 +126,7 @@ export default function CoursesPage() {
                 </div>
                 <StudyMaterialActions course={course} variant="course-card" />
                 <div className="course-card-actions">
-                  <Link className="button button-secondary" href="/signup">
+                  <Link className="button button-secondary" href={`/courses/${encodeURIComponent(course.code)}`}>
                     View Course <span aria-hidden="true">→</span>
                   </Link>
                 </div>

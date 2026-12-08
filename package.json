@@ -10,7 +10,7 @@
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test src/lib/admin-display-name.test.ts src/lib/admin-session.test.ts src/lib/ai-summary-questions.test.ts src/lib/auth/pending-identity.test.ts src/lib/auth/redirect.test.ts src/lib/course-storage.test.ts src/lib/flagged-question-status.test.ts src/lib/gpa.test.ts src/lib/leaderboard-period.test.ts src/lib/leaderboard-rank.test.ts src/lib/public-origin.test.ts src/lib/question-csv.test.ts src/lib/student-profile.test.ts",
+    "test": "tsx --test src/lib/admin-display-name.test.ts src/lib/admin-session.test.ts src/lib/ai-summary-questions.test.ts src/lib/auth/pending-identity.test.ts src/lib/auth/redirect.test.ts src/lib/course-storage.test.ts src/lib/flagged-question-status.test.ts src/lib/gpa.test.ts src/lib/leaderboard-period.test.ts src/lib/leaderboard-rank.test.ts src/lib/public-origin.test.ts src/lib/question-csv.test.ts src/lib/student-profile.test.ts src/lib/student-view-routing.test.ts",
     "db:create": "node scripts/ensure-indexes.mjs",
     "db:seed": "node scripts/seed-mongodb.mjs",
     "db:setup": "npm run db:create && npm run db:seed"

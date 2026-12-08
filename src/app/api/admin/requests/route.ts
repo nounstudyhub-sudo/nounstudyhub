@@ -26,7 +26,6 @@ export async function PATCH(request: Request) {
     const session = await mongoose.startSession();
     let responseRequest: object | null = null;
     const approvedCourseResult: { value: { code: string; title: string; courseId: string } | null } = { value: null };
-    let courseWasAdded = false;
     let previousStatus = "";
     let recipientId: unknown = null;
     let requestText = "";
@@ -38,7 +37,6 @@ export async function PATCH(request: Request) {
         recipientId = existing.userId;
         requestText = safeText(existing.requestText, 120);
         approvedCourseResult.value = null;
-        courseWasAdded = false;
         if (status === "Approved" && existing.status !== "Approved") {
           const match = requestText.match(/^([A-Za-z0-9-]{2,20})\s+(.*)$/);
           const code = safeText(existing.courseCode || match?.[1], 20).replace(/\s+/g, "").toUpperCase() || `REQ${existing._id.toString().slice(-8)}`;
@@ -56,7 +54,6 @@ export async function PATCH(request: Request) {
               title: createdCourse.title,
               courseId: idString(createdCourse._id),
             };
-            courseWasAdded = true;
           }
         }
         existing.status = status;
@@ -91,7 +88,7 @@ export async function PATCH(request: Request) {
           },
         });
       }
-      if (status === "Approved" && courseWasAdded && approvedCourse) {
+      if (status === "Approved" && approvedCourse) {
         await notifyAllStudents("approved-course-added", {
           type: "course_added",
           title: "New course added",

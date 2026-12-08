@@ -6,6 +6,7 @@ import { useSearchParams } from "next/navigation";
 import AuthPageFrame from "../auth-page-frame";
 import PasswordInput from "../password-input";
 import { normalizeMatriculationNumber, normalizeNigerianPhoneDigits } from "@/lib/student-profile";
+import { getSafeStudentRedirect } from "@/lib/auth/redirect";
 import { createClient } from "@/lib/supabase/client";
 
 type SignupFields = {
@@ -40,6 +41,7 @@ async function checkAvailability(params: URLSearchParams): Promise<AvailabilityR
 
 function SignupForm() {
   const searchParams = useSearchParams();
+  const next = getSafeStudentRedirect(searchParams.get("next"));
   const [fields, setFields] = useState<SignupFields>({
     username: "",
     matricNumber: "",
@@ -189,7 +191,7 @@ function SignupForm() {
       });
       const result = await response.json().catch(() => ({})) as { error?: string };
       if (!response.ok) throw new Error(result.error || "Could not create your account.");
-      window.location.assign("/dashboard");
+      window.location.assign(next ?? "/dashboard");
     } catch (signupError) {
       setError(signupError instanceof Error ? signupError.message : "Could not create your account.");
     } finally {
@@ -202,9 +204,11 @@ function SignupForm() {
     setBusy(true);
     try {
       const supabase = createClient();
+      const callbackUrl = new URL("/auth/callback", window.location.origin);
+      if (next) callbackUrl.searchParams.set("next", next);
       const { error: oauthError } = await supabase.auth.signInWithOAuth({
         provider: "google",
-        options: { redirectTo: `${window.location.origin}/auth/callback` },
+        options: { redirectTo: callbackUrl.toString() },
       });
       if (oauthError) throw oauthError;
     } catch (oauthError) {
@@ -260,7 +264,7 @@ function SignupForm() {
       <button className="button full-button" type="submit" disabled={submitDisabled}>{busy ? "Creating account…" : "Create account →"}</button>
     </form>
     <div className="auth-switch signup-auth-switch">
-      <p>Already have an account? <Link href="/login">Log in</Link></p>
+      <p>Already have an account? <Link href={next ? `/login?next=${encodeURIComponent(next)}` : "/login"}>Log in</Link></p>
     </div>
   </AuthPageFrame>;
 }

@@ -1,0 +1,101 @@
+.page {
+  width: min(820px, 100%);
+  margin: 0 auto;
+  padding: 20px 0 52px;
+  color: #132019;
+}
+.page :global(.ai-practice-heading), .page :global(.ai-practice-notice), .page :global(.ai-practice-form-redesigned) { width: 100%; max-width: 640px; margin-right: auto; margin-left: auto; }
+
+.page :global(.ai-practice-heading) { margin-bottom: 15px; }
+.page :global(.ai-practice-heading .eyebrow) { margin-bottom: 8px; color: #0f8d5d; font-size: 10px; letter-spacing: .14em; }
+.page :global(.ai-practice-heading h1) { margin: 0 0 8px; color: #132019; font-family: var(--font-display), Georgia, serif; font-size: 32px; font-weight: 700; letter-spacing: -.035em; line-height: 1.12; }
+.page :global(.ai-practice-heading p) { max-width: 600px; margin: 0; color: #5b6b62; font-size: 13px; line-height: 1.55; }
+
+.page :global(.ai-practice-notice) { display: flex; align-items: flex-start; gap: 9px; margin: 0 auto 16px; padding: 10px 12px; border: 1px solid #f0e2bd; border-radius: 14px; background: #fffaf0; color: #6b5420; }
+.page :global(.ai-practice-notice svg) { flex: 0 0 auto; margin-top: 1px; color: #bd8230; }
+.page :global(.ai-practice-notice p) { margin: 0; color: #6b5420; font-size: 12px; line-height: 1.5; }
+
+.page :global(.ai-practice-form-redesigned) { display: flex; min-width: 0; flex-direction: column; gap: 16px; padding: 16px; border: 1px solid #dfe9e2; border-radius: 20px; background: #fff; }
+.page :global(.ai-practice-fields) { display: flex; min-width: 0; flex-direction: column; gap: 16px; }
+.page :global(.ai-practice-field) { display: flex; min-width: 0; flex-direction: column; gap: 8px; }
+.page :global(.ai-practice-field-label) { display: flex; align-items: center; gap: 7px; color: #25382c; font-size: 13px; font-weight: 700; }
+.page :global(.ai-practice-field-label b) { color: #0f8d5d; font-size: 12px; font-weight: 800; }
+
+.page :global(.ai-practice-course-picker) { position: relative; z-index: 20; }
+.page :global(.ai-practice-course-trigger) { display: flex; width: 100%; min-height: 58px; align-items: center; gap: 10px; padding: 9px 12px; border: 1px solid #dfe9e2; border-radius: 14px; background: #fff; color: #132019; text-align: left; }
+.page :global(.ai-practice-course-trigger > svg) { flex: 0 0 auto; margin-left: auto; color: #708076; }
+.page :global(.ai-practice-course-trigger:hover) { border-color: #9dc9aa; background: #fbfdfb; }
+.page :global(.ai-practice-course-mark) { display: grid; width: 36px; height: 36px; flex: 0 0 36px; place-items: center; border-radius: 11px; background: #e6f7eb; color: #0b6e48; font-size: 14px; font-weight: 800; }
+.page :global(.ai-practice-course-current) { display: flex; min-width: 0; flex: 1 1 auto; flex-direction: column; gap: 3px; }
+.page :global(.ai-practice-course-current strong) { overflow: hidden; color: #0f8d5d; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-overflow: ellipsis; white-space: nowrap; }
+.page :global(.ai-practice-course-current small) { overflow: hidden; color: #25382c; font-size: 13px; font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
+.page :global(.ai-practice-course-placeholder) { color: #647269; font-size: 16px; }
+.page :global(.ai-practice-course-menu) { position: absolute; z-index: 20; top: calc(100% + 6px); right: 0; left: 0; max-height: 60vh; overflow: hidden; padding: 8px; border: 1px solid #dfe9e2; border-radius: 14px; background: #fff; box-shadow: 0 15px 35px rgba(19, 50, 32, .16); }
+.page :global(.ai-practice-course-search) { display: flex; min-height: 46px; align-items: center; gap: 8px; padding: 0 10px; border: 1px solid #dfe9e2; border-radius: 11px; color: #7a897f; }
+.page :global(.ai-practice-course-search:focus-within) { border-color: #0f8d5d; box-shadow: 0 0 0 3px rgba(15,141,93,.12); }
+.page :global(.ai-practice-course-search input) { width: 100%; min-width: 0; height: 44px; padding: 0; border: 0; outline: 0; background: transparent; color: #132019; font: inherit; font-size: 16px; }
+.page :global(.ai-practice-course-search input::placeholder) { color: #859188; }
+.page :global(.ai-practice-course-options) { max-height: calc(60vh - 68px); overflow-y: auto; margin-top: 6px; }
+.page :global(.ai-practice-course-options button) { display: flex; width: 100%; min-height: 48px; align-items: center; gap: 10px; padding: 6px 8px; border: 0; border-radius: 10px; background: #fff; color: #132019; text-align: left; }
+.page :global(.ai-practice-course-options button:hover), .page :global(.ai-practice-course-options button[aria-selected="true"]) { background: #f0f8f2; }
+.page :global(.ai-practice-course-options button .ai-practice-course-mark) { width: 34px; height: 34px; flex-basis: 34px; }
+.page :global(.ai-practice-course-options > p) { margin: 0; padding: 14px 10px; color: #5b6b62; font-size: 12px; }
+
+.page :global(.ai-practice-topic-wrap) { position: relative; }
+.page :global(.ai-practice-topic-wrap input) { width: 100%; height: 48px; padding: 0 45px 0 13px; border: 1px solid #dfe9e2; border-radius: 14px; outline: 0; background: #fff; color: #132019; font: inherit; font-size: 16px; }
+.page :global(.ai-practice-topic-wrap input::placeholder) { color: #89968e; }
+.page :global(.ai-practice-topic-wrap input:focus) { border: 1.5px solid #0f8d5d; box-shadow: 0 0 0 3px rgba(15,141,93,.12); }
+.page :global(.ai-practice-topic-wrap > button) { position: absolute; top: 2px; right: 3px; display: grid; width: 44px; height: 44px; place-items: center; border: 0; border-radius: 11px; background: transparent; color: #75847a; }
+.page :global(.ai-practice-suggestions) { display: flex; flex-wrap: wrap; gap: 4px 7px; margin-top: -3px; }
+.page :global(.ai-practice-suggestions button) { display: inline-flex; min-height: 44px; align-items: center; padding: 0; border: 0; background: transparent; }
+.page :global(.ai-practice-suggestions button span) { display: inline-flex; min-height: 32px; align-items: center; padding: 0 11px; border: 1px solid #dfe9e2; border-radius: 99px; background: #fff; color: #526157; font-size: 11px; font-weight: 600; }
+.page :global(.ai-practice-suggestions button:hover span) { border-color: #9fd1b0; background: #f0f8f2; color: #0b6e48; }
+
+.page :global(.ai-practice-segments) { display: grid; min-height: 46px; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; padding: 1px; border-radius: 14px; background: #f0f4f1; }
+.page :global(.ai-practice-segments button) { display: flex; min-width: 0; min-height: 44px; align-items: center; justify-content: center; padding: 4px 6px; border: 1px solid transparent; border-radius: 11px; background: transparent; color: #5b6b62; font-size: 12px; font-weight: 600; text-align: center; }
+.page :global(.ai-practice-segments button.selected) { border-color: #dfe9e2; background: #fff; color: #0f8d5d; box-shadow: 0 1px 3px rgba(19,50,32,.06); }
+.page :global(.ai-practice-segment-short) { display: none; }
+
+.page :global(.ai-practice-count-options) { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.page :global(.ai-practice-count-options button) { display: flex; min-width: 0; min-height: 54px; flex-direction: column; align-items: center; justify-content: center; gap: 2px; border: 1px solid #dfe9e2; border-radius: 14px; background: #fff; color: #34463a; }
+.page :global(.ai-practice-count-options button strong) { font-size: 16px; font-weight: 750; line-height: 1.1; }
+.page :global(.ai-practice-count-options button small) { color: #77857c; font-size: 10px; line-height: 1.2; white-space: nowrap; }
+.page :global(.ai-practice-count-options button.selected) { border: 1.5px solid #0f8d5d; background: #f0f8f2; color: #0b6e48; }
+.page :global(.ai-practice-count-options button.selected small) { color: #0b6e48; }
+
+.page :global(.ai-practice-summary) { display: flex; min-width: 0; align-items: flex-start; gap: 8px; padding: 11px 12px; border-radius: 12px; background: #f6faf7; color: #5b6b62; font-size: 12px; line-height: 1.5; }
+.page :global(.ai-practice-summary svg) { flex: 0 0 auto; margin-top: 1px; color: #0f8d5d; }
+.page :global(.ai-practice-submit-wrap) { position: static; padding: 0; background: #fff; }
+.page :global(.ai-practice-generate-button) { display: flex; width: 100%; min-height: 52px; align-items: center; justify-content: center; gap: 9px; border: 0; border-radius: 14px; background: linear-gradient(110deg, #17a06c, #0f8d5d); color: #fff; font-size: 15px; font-weight: 600; box-shadow: 0 5px 13px rgba(15,141,93,.18); }
+.page :global(.ai-practice-generate-button:hover:not(:disabled)) { background: linear-gradient(110deg, #0f8d5d, #0b6e48); }
+.page :global(.ai-practice-generate-button:disabled) { cursor: not-allowed; background: #a9d3bd; box-shadow: none; }
+.page :global(.ai-practice-disabled-reason) { margin: 7px 0 0; color: #718078; font-size: 12px; text-align: center; }
+.page :global(.ai-practice-inline-error) { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 12px; border: 1px solid #efcaca; border-radius: 12px; background: #fff7f7; color: #8d3939; }
+.page :global(.ai-practice-inline-error strong) { display: block; font-size: 12px; }
+.page :global(.ai-practice-inline-error p) { margin: 4px 0 0; color: #7b5555; font-size: 11px; line-height: 1.45; }
+.page :global(.ai-practice-inline-error button) { min-width: 58px; min-height: 44px; flex: 0 0 auto; border: 1px solid #e6c6c6; border-radius: 9px; background: #fff; color: #8d3939; font-size: 12px; font-weight: 700; }
+.page :global(.ai-practice-generating) { display: flex; min-height: 270px; flex-direction: column; align-items: center; justify-content: center; padding: 20px 8px; text-align: center; }
+.page :global(.ai-practice-generating-icon) { display: grid; width: 48px; height: 48px; place-items: center; border-radius: 15px; background: #e6f7eb; color: #0f8d5d; }
+.page :global(.ai-practice-generating-icon svg) { animation: aiPracticeSpin 1s linear infinite; }
+.page :global(.ai-practice-generating h2) { margin: 16px 0 5px; color: #132019; font-family: var(--font-display), Georgia, serif; font-size: 23px; font-weight: 700; }
+.page :global(.ai-practice-generating p) { margin: 0; color: #5b6b62; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.page :global(.ai-practice-progress) { position: relative; width: min(250px, 100%); height: 4px; overflow: hidden; margin-top: 22px; border-radius: 99px; background: #e6f4ea; }
+.page :global(.ai-practice-progress span) { position: absolute; top: 0; bottom: 0; left: -35%; width: 35%; border-radius: inherit; background: #0f8d5d; animation: aiPracticeProgress 1.3s ease-in-out infinite; }
+.page :global(.ai-usage-note) { display: block; margin-top: 10px; color: #849188; font-size: 10px; }
+
+@keyframes aiPracticeSpin { to { transform: rotate(360deg); } }
+@keyframes aiPracticeProgress { from { left: -35%; } to { left: 100%; } }
+
+@media (max-width: 720px) {
+  .page { padding-top: 20px; padding-bottom: 86px; }
+  .page :global(.ai-practice-submit-wrap) { position: sticky; bottom: 0; z-index: 6; margin: 0 -16px -16px; padding: 12px 16px calc(10px + env(safe-area-inset-bottom)); background: linear-gradient(180deg, rgba(255,255,255,0), #fff 16px); }
+}
+
+@media (max-width: 380px) {
+  .page :global(.ai-practice-heading h1) { font-size: 29px; }
+  .page :global(.ai-practice-form-redesigned) { padding: 13px; }
+  .page :global(.ai-practice-segment-full) { display: none; }
+  .page :global(.ai-practice-segment-short) { display: inline; }
+  .page :global(.ai-practice-count-options) { gap: 6px; }
+  .page :global(.ai-practice-count-options button small) { font-size: 9px; }
+}

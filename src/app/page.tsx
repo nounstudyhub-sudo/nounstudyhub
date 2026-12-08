@@ -1,6 +1,7 @@
 'use client';
 
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { usePathname, useRouter } from "next/navigation";
 import Link from "next/link";
 import ReviewView from "./review-view";
 import { AiPracticePanel, AiStudyAssistant, MockQuestionReview, PerformanceDashboard, type AiCourse } from "./ai-components";
@@ -11,6 +12,7 @@ import DashboardCourseSearch, { normalizeCourseSearchText } from "./dashboard-co
 import LeaderboardRankPopup from "./leaderboard-rank-popup";
 import CourseSearchEmptyState from "./course-search-empty-state";
 import { getSafeStudentRedirect } from "@/lib/auth/redirect";
+import { getStudentViewFromLocation, getStudentViewHref } from "@/lib/student-view-routing";
 import {
   ArrowRight,
   Bookmark,
@@ -296,7 +298,10 @@ function LoginRecoveryScreen({ setMode, onSuccess, onBackHome }: AuthScreenProps
 }
 
 function AppShell({ user, view, setView, onLogout, children, onNotificationSelect }: { user: User; view: AppView; setView: (view: AppView) => void; onLogout: () => void; children: React.ReactNode; onNotificationSelect: (notification: NotificationItem) => void | Promise<void> }) {
-  const [sidebar, setSidebar] = useState(false);
+  const pathname = usePathname();
+  const [sidebarState, setSidebarState] = useState({ pathname, open: false });
+  const sidebar = sidebarState.pathname === pathname && sidebarState.open;
+  const setSidebar = (open: boolean) => setSidebarState({ pathname, open });
   useEffect(() => {
     if (!sidebar) return;
     const previousOverflow = document.body.style.overflow;
@@ -306,13 +311,21 @@ function AppShell({ user, view, setView, onLogout, children, onNotificationSelec
       document.body.style.overflow = previousOverflow;
     };
   }, [sidebar]);
+  useEffect(() => {
+    document.body.style.overflow = "";
+    document.body.style.position = "";
+    return () => {
+      document.body.style.overflow = "";
+      document.body.style.position = "";
+    };
+  }, [pathname]);
   const nav = [{ id: "dashboard" as AppView, label: "Overview", icon: "grid" }, { id: "courses" as AppView, label: "All courses", icon: "book" }, { id: "saved" as AppView, label: "Saved courses", icon: "heart" }, { id: "ai-chat" as AppView, label: "Study assistant", icon: "spark" }, { id: "performance" as AppView, label: "Performance", icon: "chart" }, { id: "ai-practice" as AppView, label: "AI practice", icon: "check" }, { id: "history" as AppView, label: "Mock history", icon: "clock" }, { id: "leaderboard" as AppView, label: "Leaderboard", icon: "chart" }, { id: "study-materials" as AppView, label: "Study materials", icon: "materials" }, { id: "gpa-calculator" as AppView, label: "GPA Calculator", icon: "calculator" }];
   const personal = [{ id: "profile" as AppView, label: "My Profile", icon: "user" }, { id: "requests" as AppView, label: "Request a Course", icon: "request" }];
   return <div className="app-shell">
     <aside className={`student-sidebar ${sidebar ? "open" : ""}`}>
       <div className="sidebar-top"><Logo/><button className="sidebar-close" aria-label="Close menu" onClick={() => setSidebar(false)}><Icon name="close"/></button></div>
       <div className="side-label">STUDY SPACE</div>
-      <nav>{nav.map((item) => <button key={item.id} className={`${view === item.id ? "active" : ""} ${item.id === "gpa-calculator" ? "gpa-calculator-nav" : ""}`} onClick={() => { setView(item.id); setSidebar(false); if (item.id === "gpa-calculator") window.location.assign("/gpa-calculator"); }}>{item.id === "study-materials" ? <BookOpen size={16} aria-hidden="true"/> : item.id === "gpa-calculator" ? <Calculator size={16} aria-hidden="true"/> : <Icon name={item.icon} />}{item.label}</button>)}</nav>
+      <nav>{nav.map((item) => <button key={item.id} className={`${view === item.id ? "active" : ""} ${item.id === "gpa-calculator" ? "gpa-calculator-nav" : ""}`} onClick={() => { setView(item.id); setSidebar(false); }}>{item.id === "study-materials" ? <BookOpen size={16} aria-hidden="true"/> : item.id === "gpa-calculator" ? <Calculator size={16} aria-hidden="true"/> : <Icon name={item.icon} />}{item.label}</button>)}</nav>
       <div className="side-label">YOUR SPACE</div>
       <nav>{personal.map((item) => <button key={item.id} className={view === item.id ? "active" : ""} onClick={() => { setView(item.id); setSidebar(false); }}><Icon name={item.icon}/>{item.label}</button>)}<button onClick={() => { setView("contact"); setSidebar(false); }}><Icon name="phone"/>Contact Us</button></nav>
       <div className="sidebar-bottom"><div className="sidebar-tip"><Icon name="spark"/><strong>Study tip</strong><p>Small, consistent sessions beat last-minute cramming.</p></div><button className="side-logout" onClick={onLogout}><Icon name="logout"/>Log out</button></div>
@@ -788,7 +801,28 @@ function Requests({ onBack }: { onBack: () => void }) { const [value, setValue] 
 
 function ordinal(n: number) { const s = ["th", "st", "nd", "rd"]; const v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); }
 
+function getSeenLeaderboardEventIds(userId: string) {
+  try {
+    const stored = window.localStorage.getItem(`nounstudyhub_seen_leaderboard_events_${userId}`);
+    const parsed: unknown = stored ? JSON.parse(stored) : [];
+    return Array.isArray(parsed) ? parsed.filter((eventId): eventId is string => typeof eventId === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function rememberLeaderboardEvent(userId: string, eventId: string) {
+  try {
+    const eventIds = getSeenLeaderboardEventIds(userId);
+    if (!eventIds.includes(eventId)) eventIds.push(eventId);
+    window.localStorage.setItem(`nounstudyhub_seen_leaderboard_events_${userId}`, JSON.stringify(eventIds.slice(-500)));
+  } catch (error) {
+    console.error("Could not persist the dismissed leaderboard event.", error);
+  }
+}
+
 function Leaderboard() {
+  const router = useRouter();
   const period = useSyncExternalStore(subscribeToLeaderboardPeriod, getLeaderboardPeriodFromUrl, getServerLeaderboardPeriod);
   const [data, setData] = useState<LeaderboardData | null>(null);
   const [loadedPeriod, setLoadedPeriod] = useState<LeaderboardPeriod | null>(null);
@@ -818,7 +852,7 @@ function Leaderboard() {
   function choosePeriod(nextPeriod: LeaderboardPeriod) {
     if (nextPeriod === period) return;
     setError("");
-    updateLeaderboardPeriodUrl(nextPeriod);
+    updateLeaderboardPeriodUrl(nextPeriod, (href, options) => router.replace(href, options));
   }
 
   // Keep the five-shared-course minimum, 8/7/6/5 match tiers, and the 20-row display cap.
@@ -839,35 +873,62 @@ function Leaderboard() {
 
   return <div>
     <PageHeading eyebrow="LEARN TOGETHER" title="Your leaderboard" text="Compared with students who share your strongest course overlap."/>
-    <div className="leaderboard-period-control" role="tablist" aria-label="Leaderboard period">
+    <div className="leaderboard-period-control grid grid-cols-2 w-full h-12 p-1 rounded-[14px] bg-[#f0f4f1] gap-1 mt-4" role="tablist" aria-label="Leaderboard period">
       {([["last30", "Last 30 days"], ["prev30", "Previous 30 days"]] as const).map(([value, label]) => <button
         key={value}
+        data-period={value}
         type="button"
         role="tab"
         aria-selected={period === value}
         tabIndex={period === value ? 0 : -1}
+        className={period === value
+          ? "flex items-center justify-center h-full rounded-[10px] bg-white border border-[#dfe9e2] text-[#0f8d5d] font-semibold text-[13px] max-[350px]:text-[12px] shadow-xs transition whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[#0f8d5d]"
+          : "flex items-center justify-center h-full rounded-[10px] bg-transparent text-[#5b6b62] font-medium text-[13px] max-[350px]:text-[12px] hover:text-neutral-900 transition whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[#0f8d5d]"}
         onKeyDown={(event) => {
           if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
             event.preventDefault();
-            choosePeriod(value === "last30" ? "prev30" : "last30");
+            const nextPeriod = value === "last30" ? "prev30" : "last30";
+            choosePeriod(nextPeriod);
+            document.querySelector<HTMLButtonElement>(`[data-period="${nextPeriod}"]`)?.focus();
           } else if (event.key === "Home" || event.key === "End") {
             event.preventDefault();
-            choosePeriod(event.key === "Home" ? "last30" : "prev30");
+            const nextPeriod = event.key === "Home" ? "last30" : "prev30";
+            choosePeriod(nextPeriod);
+            document.querySelector<HTMLButtonElement>(`[data-period="${nextPeriod}"]`)?.focus();
           }
         }}
         onClick={() => choosePeriod(value)}
-      >{label}</button>)}
+      ><span className="whitespace-nowrap">{label}</span></button>)}
     </div>
-    <div className="leaderboard-period-range"><CalendarDays size={14} aria-hidden="true"/>{rangeLabel || "Loading date range…"}</div>
+    <div className="leaderboard-period-range mt-3 flex items-center gap-1.5 text-[12px] text-[#5b6b62] whitespace-nowrap"><CalendarDays className="w-3.5 h-3.5 shrink-0" aria-hidden="true"/><span className="whitespace-nowrap">{rangeLabel || "Loading date range…"}</span></div>
     {data?.forming && <div className="leaderboard-notice"><span><Icon name="spark"/></span><div><strong>Your leaderboard is still forming</strong><p>Take mocks in at least 5 courses to join a leaderboard ({data.me.courses} of 5 courses).</p></div></div>}
     <div className="leaderboard-layout"><div className={`leaderboard-card ${loading ? "leaderboard-loading" : ""}`} aria-busy={loading}>
       <div className="leaderboard-card-head"><div><h2>Top 20 students</h2><p>Based on your shared courses</p></div>{data && <span className="match-badge">{data.bestShared >= 5 ? `${data.bestShared} shared courses` : "Building group"}</span>}</div>
       {error && <div className="leaderboard-error" role="alert">{error}</div>}
-      {displayRows.map((row) => <div className={`leader-row ${row.id === "current-student" ? "you" : ""}`} key={row.id}><span className="rank">{ordinal(row.rank)}</span><span className="leader-avatar">{row.username[0]}</span><span className="leader-name"><strong>{row.username}{row.id === "current-student" && <small>· You</small>}</strong><small>{row.id === "current-student" ? `${row.attempts} mocks · ${me?.courses ?? 0} courses` : row.shared === 8 ? "Strongest match" : row.shared === 7 ? "Very strong match" : row.shared === 6 ? "Strong match" : `${row.shared} shared courses`}</small></span><span className="leader-medal">{row.rank <= 3 ? "✦" : ""}</span></div>)}
+      {displayRows.map((row) => <div className={row.id === "current-student" ? "leader-row you !bg-[#f0f8f2] !border !border-[#bfe3cd] !rounded-xl" : "leader-row"} key={row.id}>
+        <span className={row.id === "current-student" ? "rank !text-[#0f8d5d] !font-bold" : "rank"}>{ordinal(row.rank)}</span>
+        <span className={row.id === "current-student" ? "leader-avatar !bg-[#0f8d5d] !text-white" : "leader-avatar"}>{row.username[0]}</span>
+        <span className="leader-name">
+          <strong>{row.username}{row.id === "current-student" && <span className="ml-1.5 text-[#0f8d5d] font-semibold">· You</span>}</strong>
+          {row.id === "current-student"
+            ? <><small className="!text-[#5b6b62]">{row.shared === 8 ? "Strongest match" : row.shared === 7 ? "Very strong match" : row.shared === 6 ? "Strong match" : `${row.shared} shared courses`}</small><small>{row.attempts} mocks · {me?.courses ?? 0} courses</small></>
+            : <small>{row.shared === 8 ? "Strongest match" : row.shared === 7 ? "Very strong match" : row.shared === 6 ? "Strong match" : `${row.shared} shared courses`}</small>}
+        </span>
+        <span className="leader-medal">{row.rank <= 3 ? "✦" : ""}</span>
+      </div>)}
       {!loading && !error && !rows.length && data && <div className="admin-empty">No mocks in this period yet.</div>}
       {!loading && !data && !error && <div className="admin-empty">Loading leaderboard…</div>}
-      {!isInTopTwenty && ownRow && me && me.rank !== null && <div className="leaderboard-separator" aria-label="Ranks in between">⋯</div>}
-      {!isInTopTwenty && ownRow && me && <div className="leader-row you pinned"><span className="rank">{me.rank ? ordinal(me.rank) : "—"}</span><span className="leader-avatar">{me.username[0]}</span><span className="leader-name"><strong>{me.username}<small>· You</small></strong><small>{me.rank ? `${me.attempts} mocks · ${me.courses} courses` : "Not ranked yet"}</small></span><span className={`leader-rank-change ${me.rankChange && me.rankChange > 0 ? "up" : me.rankChange && me.rankChange < 0 ? "down" : ""}`}>{me.rankChange ? `${me.rankChange > 0 ? "↑" : "↓"} ${Math.abs(me.rankChange)}` : ""}</span></div>}
+      {!isInTopTwenty && ownRow && me && me.rank !== null && <div className="leaderboard-separator my-3 text-center text-[#9aa59d] tracking-[.25em]" aria-label="Ranks in between">•••</div>}
+      {!isInTopTwenty && ownRow && me && <div className="leader-row you pinned !bg-[#f0f8f2] !border !border-[#bfe3cd] !rounded-xl">
+        <span className="rank !text-[#0f8d5d] !font-bold">{me.rank ? ordinal(me.rank) : "—"}</span>
+        <span className="leader-avatar !bg-[#0f8d5d] !text-white">{me.username[0]}</span>
+        <span className="leader-name"><strong>{me.username}<span className="ml-1.5 text-[#0f8d5d] font-semibold">· You</span></strong><small className="!text-[#5b6b62]">{me.rank ? me.shared === 8 ? "Strongest match" : me.shared === 7 ? "Very strong match" : me.shared === 6 ? "Strong match" : `${me.shared} shared courses` : "Not ranked yet"}</small></span>
+        <span className={me.rankChange && me.rankChange > 0
+          ? "leader-rank-change text-[#0f8d5d] font-semibold"
+          : me.rankChange && me.rankChange < 0
+            ? "leader-rank-change text-red-600 font-semibold"
+            : "leader-rank-change"}>{me.rankChange ? `${me.rankChange > 0 ? "↑" : "↓"} ${Math.abs(me.rankChange)}` : ""}</span>
+      </div>}
     </div><div className="leader-side"><div className="side-card"><div className="side-card-title"><strong>How it works</strong><Icon name="spark"/></div><div className="overlap-row"><b>8</b><span>Strongest match</span></div><div className="overlap-row"><b>7</b><span>Very strong match</span></div><div className="overlap-row"><b>6</b><span>Strong match</span></div><div className="overlap-row"><b>5</b><span>Minimum acceptable match</span></div><p className="small-note">Scores are used to calculate ranking, but never shown publicly. Students sharing fewer than 5 courses are not compared.</p></div></div></div>
   </div>;
 }
@@ -910,6 +971,7 @@ export default function HomePage({
   initialView?: AppView;
   initialCourseQuery?: string;
 } = {}) {
+  const currentPathname = usePathname();
   const [assistantCourseId, setAssistantCourseId] = useState("");
   const [performancePracticeTarget, setPerformancePracticeTarget] = useState<{ courseId: string; topic: string } | null>(null);
   const [performanceUnitTarget, setPerformanceUnitTarget] = useState<{ courseId: string; moduleId: string; unitId: string } | null>(null);
@@ -918,31 +980,56 @@ export default function HomePage({
   const [mockFlaggedQuestionIds, setMockFlaggedQuestionIds] = useState<string[]>([]);
   const [appError, setAppError] = useState("");
   const [view, setView] = useState<AppView>(initialView ?? (initialUser ? "dashboard" : initialAuthMode ?? "landing")); const [authMode, setAuthMode] = useState<"login" | "signup">(initialAuthMode ?? "login"); const [user, setUser] = useState<User | null>(initialUser ?? null); const [courses, setCourses] = useState<Course[]>([]); const [coursesLoading, setCoursesLoading] = useState(true); const [coursesError, setCoursesError] = useState(""); const [favorites, setFavorites] = useState<Course[]>([]); const [selectedCourse, setSelectedCourse] = useState<Course>(sampleCourses[0]); const [mockQuestions, setMockQuestions] = useState<MockQuestion[]>([]); const [mockAttemptId, setMockAttemptId] = useState("demo"); const [mockAttemptType, setMockAttemptType] = useState<"PAST_QUESTION" | "AI_PRACTICE">("PAST_QUESTION");   const [mockResult, setMockResult] = useState<{ totalQuestions: number; correctAnswers: number; unanswered: number; percentage: number; timeUsed: number } | null>(null); const [leaderboardEvents, setLeaderboardEvents] = useState<LeaderboardEventItem[]>([]); const [loading, setLoading] = useState(false);
+  useEffect(() => {
+    const currentView = getStudentViewFromLocation(
+      window.location.pathname,
+      new URLSearchParams(window.location.search).get("view"),
+    );
+    if (currentView === view) return;
+
+    const destination = getStudentViewHref(view);
+    if (!destination) return;
+
+    const url = new URL(destination, window.location.origin);
+    if (url.pathname !== window.location.pathname || url.search !== window.location.search) {
+      window.history.pushState(window.history.state, "", `${url.pathname}${url.search}`);
+    }
+  }, [view]);
+  useEffect(() => {
+    const syncViewFromLocation = () => {
+      const currentView = getStudentViewFromLocation(
+        window.location.pathname,
+        new URLSearchParams(window.location.search).get("view"),
+      );
+      if (currentView) setView(currentView);
+    };
+
+    window.addEventListener("popstate", syncViewFromLocation);
+    return () => window.removeEventListener("popstate", syncViewFromLocation);
+  }, []);
   const clearPerformanceUnitTarget = useCallback(() => setPerformanceUnitTarget(null), []);
   const checkLeaderboardProgress = useCallback(async () => {
     return requestJson<LeaderboardProgress>("/api/leaderboard/progress", { cache: "no-store" });
   }, []);
   const dismissLeaderboardEvent = useCallback(async (eventId: string, navigate = false) => {
-    const previous = leaderboardEvents;
+    const userId = user?.id;
     setLeaderboardEvents((current) => current.filter((event) => event.eventId !== eventId));
+    if (userId) rememberLeaderboardEvent(userId, eventId);
+    if (navigate) {
+      const url = new URL(window.location.href);
+      url.pathname = "/dashboard/leaderboard";
+      window.history.pushState(window.history.state, "", url);
+      setView("leaderboard");
+    }
     try {
       await requestJson("/api/leaderboard/progress", {
         method: "POST",
         body: JSON.stringify({ eventId }),
       });
-      if (navigate) {
-        const url = new URL(window.location.href);
-        url.pathname = "/dashboard/leaderboard";
-        window.history.pushState(window.history.state, "", url);
-        setView("leaderboard");
-      }
     } catch (dismissError) {
-      setLeaderboardEvents((current) => current.some((event) => event.eventId === eventId)
-        ? current
-        : [...previous.filter((event) => event.eventId === eventId), ...current]);
       setAppError(dismissError instanceof Error ? dismissError.message : "Could not dismiss leaderboard update.");
     }
-  }, [leaderboardEvents]);
+  }, [user?.id]);
   useEffect(() => {
     requestJson<{ courses: Course[] }>("/api/courses")
       .then((data) => {
@@ -966,7 +1053,12 @@ export default function HomePage({
     if (view !== "dashboard" || user?.role !== "student") return;
     let active = true;
     checkLeaderboardProgress()
-      .then((progress) => { if (active) setLeaderboardEvents(progress.events); })
+      .then((progress) => {
+        if (active) {
+          const seenEvents = new Set(getSeenLeaderboardEventIds(user.id));
+          setLeaderboardEvents(progress.events.filter((event) => !seenEvents.has(event.eventId)));
+        }
+      })
       .catch((error: unknown) => {
         if (active) setAppError(error instanceof Error ? error.message : "Could not check your leaderboard progress.");
       });
@@ -1132,7 +1224,7 @@ export default function HomePage({
     : view === "mock" ? (mockQuestions.length ? <MockScreen course={selectedCourse} questions={mockQuestions} durationMinutes={mockDurationMinutes} userId={user.id} attemptId={mockAttemptId} initialFlaggedQuestionIds={mockFlaggedQuestionIds} onSubmit={submitMock}/> : <EmptyState title="No questions available" text="This mock could not be started because there are no questions to load."/>)
     : view === "result" && mockResult ? <ResultView course={selectedCourse} attemptId={mockAttemptId} attemptType={mockAttemptType} result={mockResult} onReview={() => setView("review")} onBack={() => setView(mockAttemptType === "AI_PRACTICE" ? "ai-practice" : "course")}/>
     : view === "review" ? <ReviewView key={mockAttemptId} course={selectedCourse} attemptId={mockAttemptId} onBack={() => setView("result")} onRetake={() => setView("setup")}/>
-    : view === "ai-chat" ? <AiStudyAssistant courses={aiCourses} initialCourseId={assistantCourseId}/>
+    : view === "ai-chat" ? <AiStudyAssistant courses={aiCourses} initialCourseId={assistantCourseId} coursesLoading={coursesLoading} coursesError={coursesError}/>
     : view === "performance" ? <PerformanceDashboard
       onPracticeTopic={(courseId, topic) => { setPerformancePracticeTarget({ courseId, topic }); setView("ai-practice"); }}
       onReadUnit={(courseId, moduleId, unitId) => {
@@ -1153,8 +1245,8 @@ export default function HomePage({
     : view === "profile" ? <StudentProfile user={{ username: user.username, matriculationNumber: user.matriculationNumber, phoneNumber: user.phoneNumber, email: user.email, emailVerified: user.emailVerified, createdAt: user.createdAt, isActive: user.isActive }} onSave={async (phone) => { const data = await requestJson<{ user: Pick<User, "username" | "matriculationNumber" | "phoneNumber" | "email" | "emailVerified" | "isActive" | "createdAt"> }>("/api/profile", { method: "PATCH", body: JSON.stringify({ phoneNumber: phone }) }); setUser((current) => current ? { ...current, ...data.user } : current); }} onDelete={deleteAccount} onViewActivity={() => setView("history")}/>
     : <Contact/>;
   return <>
-    <AppShell user={user} view={view} setView={(nextView) => { if (nextView === "ai-chat") setAssistantCourseId(""); setAppError(""); if (window.location.pathname === "/dashboard/leaderboard" && nextView !== "leaderboard") { const url = new URL(window.location.href); url.pathname = "/dashboard"; window.history.replaceState(window.history.state, "", url); } setView(nextView); }} onLogout={logout} onNotificationSelect={selectStudentNotification}>{appError && <div className="portal-error" role="alert">{appError}<button aria-label="Dismiss error" onClick={() => setAppError("")}>×</button></div>}{loading ? <div className="loading-state"><span className="loader"/> Preparing your mock…</div> : body}</AppShell>
-    {view !== "leaderboard" && leaderboardEvents[0] && <LeaderboardRankPopup
+    <AppShell user={user} view={view} setView={(nextView) => { if (nextView === "ai-chat") setAssistantCourseId(""); setAppError(""); setView(nextView); }} onLogout={logout} onNotificationSelect={selectStudentNotification}>{appError && <div className="portal-error" role="alert">{appError}<button aria-label="Dismiss error" onClick={() => setAppError("")}>×</button></div>}{loading ? <div className="loading-state"><span className="loader"/> Preparing your mock…</div> : body}</AppShell>
+    {view !== "leaderboard" && currentPathname !== "/dashboard/leaderboard" && currentPathname !== "/leaderboard" && view !== "ai-chat" && leaderboardEvents[0] && <LeaderboardRankPopup
       event={leaderboardEvents[0]}
       onClose={() => void dismissLeaderboardEvent(leaderboardEvents[0].eventId)}
       onViewLeaderboard={() => void dismissLeaderboardEvent(leaderboardEvents[0].eventId, true)}

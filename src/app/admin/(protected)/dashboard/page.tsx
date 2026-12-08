@@ -1,6 +1,6 @@
 'use client';
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import AdminContentManager from "../../admin-content-manager";
 import csvPrompt from "../../question-csv-prompt";
@@ -10,6 +10,7 @@ import FlaggedQuestionManager from "../../flagged-question-manager";
 import StudyMaterialsOverview, { StudyMaterialsManager } from "../../study-materials-manager";
 import { BookOpen, CalendarDays, CheckCircle2, ChevronRight, ClipboardCheck, FilePlus2, Flag, ListChecks, Plus, Sparkles, Users } from "lucide-react";
 import { useAdminProfile } from "../../admin-role-context";
+import { formatOrdinalRank } from "@/lib/leaderboard-rank";
 import type { LeaderboardPeriod } from "@/lib/leaderboard-period";
 import { getLeaderboardPeriodFromUrl, getServerLeaderboardPeriod, subscribeToLeaderboardPeriod, updateLeaderboardPeriodUrl } from "@/lib/leaderboard-period-client";
 
@@ -45,6 +46,7 @@ function isAdminAuthorizationError(error: unknown) {
 }
 
 export default function AdminDashboardPage({ initialSection = "overview", studyMaterialCourseId }: { initialSection?: string; studyMaterialCourseId?: string }) {
+  const pathname = usePathname();
   const router = useRouter();
   const searchParams = useSearchParams();
   const requestIdToFocus = searchParams.get("requestId");
@@ -53,7 +55,9 @@ export default function AdminDashboardPage({ initialSection = "overview", studyM
     ? adminNav
     : adminNav.filter((item) => item.key !== "users" && item.key !== "leaderboard");
   const [section, setSection] = useState(initialSection);
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarState, setSidebarState] = useState({ pathname, open: false });
+  const sidebarOpen = sidebarState.pathname === pathname && sidebarState.open;
+  const setSidebarOpen = (open: boolean) => setSidebarState({ pathname, open });
   const [stats, setStats] = useState<AdminStats>({ users: 0, courses: 0, questions: 0, attempts: 0, pending: 0, flaggedPending: 0, flaggedAiAudit: 0, flaggedStudentReport: 0 });
   const [courses, setCourses] = useState<AdminCourse[]>([]);
   const [requests, setRequests] = useState<AdminRequest[]>([]);
@@ -69,6 +73,15 @@ export default function AdminDashboardPage({ initialSection = "overview", studyM
   const [leaderboard, setLeaderboard] = useState<AdminLeaderboardRow[]>([]);
   const [dashboardLoading, setDashboardLoading] = useState(true);
   const [dashboardError, setDashboardError] = useState("");
+
+  useEffect(() => {
+    document.body.style.overflow = "";
+    document.body.style.position = "";
+    return () => {
+      document.body.style.overflow = "";
+      document.body.style.position = "";
+    };
+  }, [pathname]);
 
   const handleRequestError = useCallback((error: unknown, fallback: string) => {
     if (isAdminAuthorizationError(error)) {
@@ -448,6 +461,7 @@ function RequestsSection({ requests, onUpdate }: { requests: AdminRequest[]; onU
   return <><div className="admin-section-intro"><div><h2>Requested courses</h2><p>Listen to what students want to study next.</p></div></div><div className="admin-panel admin-requests-table">{requests.map((item) => <div id={`admin-request-${item.request.id}`} className="admin-request-full" key={item.request.id}><div><strong>{item.request.requestText}</strong><small>{item.user.username} · {new Date(item.request.createdAt).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })}</small></div><span className={`admin-status ${item.request.status.toLowerCase()}`}>{item.request.status}</span><div className="request-actions"><button disabled={pendingId !== null || item.request.status !== "Pending"} onClick={() => void decide(item.request.id, "Approved")}>{pendingId === item.request.id ? "Saving…" : "Approve"}</button><button disabled={pendingId !== null || item.request.status !== "Pending"} onClick={() => void decide(item.request.id, "Declined")}>{pendingId === item.request.id ? "Saving…" : "Decline"}</button></div></div>)}{!requests.length && <div className="admin-empty">No course requests to review.</div>}</div></>;
 }
 function AdminLeaderboard({ rows, onRequestError }: { rows: AdminLeaderboardRow[]; onRequestError: (error: unknown, fallback: string) => void }) {
+  const router = useRouter();
   const period = useSyncExternalStore(subscribeToLeaderboardPeriod, getLeaderboardPeriodFromUrl, getServerLeaderboardPeriod);
   const [periodRows, setPeriodRows] = useState(rows);
   const [rangeLabel, setRangeLabel] = useState("");
@@ -456,7 +470,7 @@ function AdminLeaderboard({ rows, onRequestError }: { rows: AdminLeaderboardRow[
 
   function choosePeriod(nextPeriod: LeaderboardPeriod) {
     if (nextPeriod === period) return;
-    updateLeaderboardPeriodUrl(nextPeriod);
+    updateLeaderboardPeriodUrl(nextPeriod, (href, options) => router.replace(href, options));
   }
 
   useEffect(() => {
@@ -477,31 +491,55 @@ function AdminLeaderboard({ rows, onRequestError }: { rows: AdminLeaderboardRow[
 
   return <>
     <div className="admin-section-intro">
-      <div><h2>Platform leaderboard</h2><p>Best-performing students based on a meaningful history of completed mocks.</p></div>
+      <div><h2 className="font-serif">Students leaderboard</h2><p>Best-performing students based on a meaningful history of completed mocks.</p></div>
     </div>
-    <div className="leaderboard-period-control" role="tablist" aria-label="Leaderboard period">
+    <div className="leaderboard-period-control grid grid-cols-2 w-full h-12 p-1 rounded-[14px] bg-[#f0f4f1] gap-1" role="tablist" aria-label="Leaderboard period">
       {([["last30", "Last 30 days"], ["prev30", "Previous 30 days"]] as const).map(([value, label]) => <button
         key={value}
+        data-period={value}
         type="button"
         role="tab"
         aria-selected={period === value}
         tabIndex={period === value ? 0 : -1}
+        className={period === value
+          ? "flex items-center justify-center h-full rounded-[10px] bg-white border border-[#dfe9e2] text-[#0f8d5d] font-semibold text-[13px] max-[350px]:text-[12px] shadow-xs transition whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[#0f8d5d]"
+          : "flex items-center justify-center h-full rounded-[10px] bg-transparent text-[#5b6b62] font-medium text-[13px] max-[350px]:text-[12px] hover:text-neutral-900 transition whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[#0f8d5d]"}
         onKeyDown={(event) => {
           if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
             event.preventDefault();
-            choosePeriod(value === "last30" ? "prev30" : "last30");
+            const nextPeriod = value === "last30" ? "prev30" : "last30";
+            choosePeriod(nextPeriod);
+            event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(`[data-period="${nextPeriod}"]`)?.focus();
           } else if (event.key === "Home" || event.key === "End") {
             event.preventDefault();
-            choosePeriod(event.key === "Home" ? "last30" : "prev30");
+            const nextPeriod = event.key === "Home" ? "last30" : "prev30";
+            choosePeriod(nextPeriod);
+            event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(`[data-period="${nextPeriod}"]`)?.focus();
           }
         }}
         onClick={() => choosePeriod(value)}
-      >{label}</button>)}
+      ><span className="whitespace-nowrap">{label}</span></button>)}
     </div>
-    <div className="leaderboard-period-range"><CalendarDays size={14} aria-hidden="true"/>{rangeLabel || "Loading date range…"}</div>
-    <div className={`admin-panel admin-leader-table ${loading ? "leaderboard-loading" : ""}`}>
-      <div className="admin-table-head"><span>Rank</span><span>Student</span><span>Average performance</span><span>Completed mocks</span></div>
-      {periodRows.map((row, index) => <div className="admin-table-row" key={row.username}><strong className="admin-rank">{String(index + 1).padStart(2, "0")}</strong><div><span className="admin-mini-avatar">{row.username[0]}</span><strong>{row.username}</strong></div><span className="admin-average">{row.average}%</span><span>{row.attempts}</span></div>)}
+    <div className="leaderboard-period-range mt-3 flex items-center gap-1.5 whitespace-nowrap text-[12px] text-[#5b6b62]"><CalendarDays className="w-3.5 h-3.5 shrink-0" aria-hidden="true"/><span className="whitespace-nowrap">{rangeLabel || "Loading date range…"}</span></div>
+    <div className={`admin-panel admin-leader-table !rounded-[20px] !border-[#dfe9e2] !bg-white !p-5 shadow-xs ${loading ? "leaderboard-loading" : ""}`}>
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <div>
+          <h2 className="font-serif text-lg font-semibold text-neutral-900">Top 30 students</h2>
+          <p className="mt-1 text-xs text-[#5b6b62]">Ranked across all departments</p>
+        </div>
+        <span className="shrink-0 rounded-full bg-[#e8f5ee] px-3 py-1 text-xs font-semibold text-[#0f8d5d]">All courses</span>
+      </div>
+      {periodRows.map((row, index) => <div className="flex items-center justify-between gap-3 border-b border-neutral-100 py-3 last:border-b-0" key={row.username}>
+        <div className="flex min-w-0 flex-1 items-center gap-3">
+          <span className="w-8 shrink-0 text-xs font-semibold tabular-nums text-[#5b6b62]">{formatOrdinalRank(index + 1)}</span>
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#e6f7eb] text-sm font-semibold text-[#0f8d5d]">{row.username[0]}</span>
+          <span className="min-w-0 flex-1">
+            <strong className="block truncate text-sm font-semibold text-neutral-900">{row.username}</strong>
+            <small className="mt-0.5 block text-xs text-[#5b6b62]">{row.attempts} mocks · {row.average}% average score</small>
+          </span>
+        </div>
+        {index < 3 ? <span className="shrink-0 text-xl text-amber-500" aria-label={`${formatOrdinalRank(index + 1)} place`}>✦</span> : <span className="w-5 shrink-0"/>}
+      </div>)}
       {!loading && !periodRows.length && <div className="admin-empty">Leaderboard is forming as students complete more mocks.</div>}
     </div>
   </>;

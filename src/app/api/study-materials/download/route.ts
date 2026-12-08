@@ -3,7 +3,6 @@ import { connectToDatabase } from "@/db";
 import { Course, objectIdOrNull } from "@/db/models";
 import { requireUser } from "@/lib/auth";
 import { createSignedCoursePdfUrl } from "@/lib/course-storage";
-import { getPublicOrigin } from "@/lib/public-origin";
 import type { MaterialType } from "@/lib/course-storage";
 
 function isMaterialType(value: string | null): value is MaterialType {
@@ -15,9 +14,9 @@ export async function GET(request: Request) {
     await requireUser();
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") {
-      const loginUrl = new URL("/login", getPublicOrigin(request));
-      loginUrl.searchParams.set("next", new URL(request.url).pathname + new URL(request.url).search);
-      return NextResponse.redirect(loginUrl);
+      return Response.json({
+        error: "Please log in or create a free account to download study materials.",
+      }, { status: 401, headers: { "Cache-Control": "no-store" } });
     }
     console.error("[study-material-download] Could not verify app session:", error);
     return Response.json({ error: "Could not verify your session." }, { status: 503 });

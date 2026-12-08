@@ -4,7 +4,8 @@ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "re
 import Image from "next/image";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { ArrowDown, ArrowRight, ArrowUp, BookOpen, Check, ChevronDown, ChevronRight, ClipboardCheck, Copy, ImagePlus, RefreshCw, Search, Sparkles, TrendingUp, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowRight, ArrowUp, BookOpen, Check, ChevronDown, ChevronRight, ClipboardCheck, Clock, Copy, ImagePlus, LoaderCircle, RefreshCw, Search, Sparkles, TrendingUp, Trash2, X } from "lucide-react";
+import practiceStyles from "./ai-practice.module.css";
 
 export type AiCourse = { id: string; code: string; title: string; favorite?: boolean };
 type ChatImage = { mimeType: string; data: string };
@@ -123,7 +124,17 @@ export function MockQuestionReview({ attemptId }: { attemptId: string }) {
   })}</div>;
 }
 
-export function AiStudyAssistant({ courses, initialCourseId = "" }: { courses: AiCourse[]; initialCourseId?: string }) {
+export function AiStudyAssistant({
+  courses = [],
+  initialCourseId = "",
+  coursesLoading = false,
+  coursesError = "",
+}: {
+  courses?: AiCourse[];
+  initialCourseId?: string;
+  coursesLoading?: boolean;
+  coursesError?: string;
+}) {
   const [courseId, setCourseId] = useState(initialCourseId);
   const [courseSearch, setCourseSearch] = useState("");
   const [coursePickerOpen, setCoursePickerOpen] = useState(false);
@@ -144,6 +155,7 @@ export function AiStudyAssistant({ courses, initialCourseId = "" }: { courses: A
   const [copiedMessageIndex, setCopiedMessageIndex] = useState<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const chatLogRef = useRef<HTMLDivElement>(null);
+  const courseHistoryRequestRef = useRef<Promise<Message[]> | null>(null);
   const coursePickerRef = useRef<HTMLDivElement>(null);
   const courseSearchRef = useRef<HTMLInputElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
@@ -159,14 +171,6 @@ export function AiStudyAssistant({ courses, initialCourseId = "" }: { courses: A
       : savedCourses;
   }, [courseSearch, courses, savedCourses]);
   const pickerCourses = matchingCourses;
-
-  useEffect(() => {
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = previousOverflow;
-    };
-  }, []);
 
   useEffect(() => {
     function closePickerOutside(event: PointerEvent) {
@@ -228,13 +232,15 @@ export function AiStudyAssistant({ courses, initialCourseId = "" }: { courses: A
     if (!selectedCourseCode) return;
 
     const controller = new AbortController();
-    fetch(`/api/study-assistant/${encodeURIComponent(selectedCourseCode)}`, { signal: controller.signal })
+    const historyRequest = fetch(`/api/study-assistant/${encodeURIComponent(selectedCourseCode)}`, { signal: controller.signal })
       .then(async (response) => {
         const data = await response.json().catch(() => ({})) as { messages?: Message[]; error?: string };
         if (!response.ok) throw new Error(data.error || "Could not load this course's chat history.");
         if (!Array.isArray(data.messages)) throw new Error("The saved chat history response was invalid.");
         return data.messages;
-      })
+      });
+    courseHistoryRequestRef.current = historyRequest;
+    historyRequest
       .then((savedMessages) => {
         if (!controller.signal.aborted) setMessages(savedMessages);
       })
@@ -247,7 +253,10 @@ export function AiStudyAssistant({ courses, initialCourseId = "" }: { courses: A
         if (!controller.signal.aborted) setHistoryLoading(false);
       });
 
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      if (courseHistoryRequestRef.current === historyRequest) courseHistoryRequestRef.current = null;
+    };
   }, [selectedCourseCode]);
 
   async function addImage(file: File) {
@@ -304,14 +313,17 @@ export function AiStudyAssistant({ courses, initialCourseId = "" }: { courses: A
     event.preventDefault();
     const content = input.trim();
     if ((!content && !imageForContext) || !selectedCourse || loading) return;
-    const nextMessages: Message[] = [...messages, { role: "user", content: content || "Please describe this image.", createdAt: new Date().toISOString(), ...(imageForContext ? { image: imageForContext } : {}) }];
-    setMessages(nextMessages);
-    setInput("");
+    let nextMessages = [...messages, { role: "user" as const, content: content || "Please describe this image.", createdAt: new Date().toISOString(), ...(imageForContext ? { image: imageForContext } : {}) }];
     setLoading(true);
     setError("");
     setReplyError("");
     setRetryPayload(null);
     try {
+      const historyRequest = historyLoading ? courseHistoryRequestRef.current : null;
+      const historyMessages = historyRequest ? await historyRequest.catch(() => messages) : messages;
+      nextMessages = [...historyMessages, nextMessages[nextMessages.length - 1]];
+      setMessages(nextMessages);
+      setInput("");
       await requestTutorReply(nextMessages, imageForContext);
     } catch (requestError) {
       setRetryPayload({ messages: nextMessages, image: imageForContext });
@@ -403,7 +415,6 @@ export function AiStudyAssistant({ courses, initialCourseId = "" }: { courses: A
       aria-selected={course.id === courseId}
       className={`ai-course-option ${course.id === courseId ? "selected" : ""}${index === highlightedCourseIndex ? " highlighted" : ""}`}
       key={course.id}
-      onPointerDown={(event) => event.preventDefault()}
       onMouseEnter={() => setHighlightedCourseIndex(index)}
       onClick={() => selectCourse(course)}
     >
@@ -420,9 +431,9 @@ export function AiStudyAssistant({ courses, initialCourseId = "" }: { courses: A
       <h1>Ask your study tutor.</h1>
       <p>Answers use stored course notes when available, and the tutor tells you when it is using general background.</p>
     </header>
-    <div ref={coursePickerRef} className={`ai-course-picker ai-study-course-picker${coursePickerOpen ? " picker-open" : ""}`} onBlur={(event) => {
+    <div ref={coursePickerRef} className={`ai-course-picker ai-study-course-picker${coursePickerOpen ? " picker-open" : ""}`} aria-busy={coursesLoading} onBlur={(event) => {
       const nextTarget = event.relatedTarget;
-      if (!(nextTarget instanceof Node) || !event.currentTarget.contains(nextTarget)) setCoursePickerOpen(false);
+      if (nextTarget instanceof Node && !event.currentTarget.contains(nextTarget)) setCoursePickerOpen(false);
     }}>
       {selectedCourse && !coursePickerOpen
         ? <button type="button" className="ai-selected-course" onClick={() => {
@@ -449,8 +460,8 @@ export function AiStudyAssistant({ courses, initialCourseId = "" }: { courses: A
                 ? `ai-course-option-${pickerCourses[highlightedCourseIndex].id}`
                 : undefined}
               value={courseSearch}
-              placeholder="Search course (e.g. BFN203)"
-              disabled={loading || historyLoading}
+              placeholder={coursesLoading ? "Loading courses..." : coursesError ? "Courses unavailable" : "Search course (e.g. BFN203)"}
+              disabled={loading || historyLoading || coursesLoading || Boolean(coursesError)}
               onFocus={() => {
                 setHighlightedCourseIndex(0);
                 setCoursePickerOpen(true);
@@ -487,7 +498,6 @@ export function AiStudyAssistant({ courses, initialCourseId = "" }: { courses: A
               aria-label="Clear course search"
               title="Clear search"
               disabled={loading || historyLoading}
-              onPointerDown={(event) => event.preventDefault()}
               onClick={() => {
                 setCourseSearch("");
                 setHighlightedCourseIndex(0);
@@ -495,23 +505,39 @@ export function AiStudyAssistant({ courses, initialCourseId = "" }: { courses: A
                 courseSearchRef.current?.focus();
               }}
             ><X size={15} aria-hidden="true" /></button>}
-            <ChevronDown className={`ai-course-chevron${coursePickerOpen ? " open" : ""}`} size={17} aria-hidden="true" />
+            <button
+              type="button"
+              className={`ai-course-chevron${coursePickerOpen ? " open" : ""}`}
+              aria-label={coursePickerOpen ? "Close course list" : "Open course list"}
+              aria-expanded={coursePickerOpen}
+              disabled={loading || historyLoading || coursesLoading || Boolean(coursesError)}
+              onClick={() => {
+                if (coursePickerOpen) {
+                  setCoursePickerOpen(false);
+                } else {
+                  setHighlightedCourseIndex(0);
+                  setCoursePickerOpen(true);
+                  courseSearchRef.current?.focus();
+                }
+              }}
+            ><ChevronDown size={17} aria-hidden="true" /></button>
           </div>
           {coursePickerOpen && <div
             id="ai-course-options"
             className="ai-course-options"
             role="listbox"
             aria-label={courseSearch.trim() ? "Matching courses" : "Saved courses"}
-            onPointerDown={(event) => event.preventDefault()}
           >
             {!courseSearch.trim() && savedCourses.length > 0 && <h3 className="ai-course-group-heading">Saved courses</h3>}
             {pickerCourses.length
               ? pickerCourses.map(renderCourseOption)
               : <p className="ai-course-search-empty">
-                  {courseSearch.trim() ? "No matching courses" : courses.length ? "No saved courses" : "No courses are available."}
+                  {coursesError || (courseSearch.trim() ? "No matching courses" : courses.length ? "No saved courses" : "No courses are available.")}
                 </p>}
           </div>}
         </>}
+      {coursesLoading && <p className="ai-course-load-status" role="status">Loading courses...</p>}
+      {coursesError && <p className="ai-course-load-status error" role="alert">{coursesError}</p>}
     </div>
     <section className="ai-chat-panel" aria-label="Study assistant chat">
       <div className="ai-chat-toolbar">
@@ -606,10 +632,10 @@ export function AiStudyAssistant({ courses, initialCourseId = "" }: { courses: A
               setAttachedImageName("");
             }} disabled={loading} aria-label="Remove attached image"><X size={14} aria-hidden="true" /></button>
           </div>}
-          <textarea ref={composerRef} value={input} onChange={(event) => setInput(event.target.value)} onKeyDown={handleChatKeyDown} maxLength={3000} placeholder={selectedCourse ? `Ask about ${selectedCourse.code} or paste an image…` : "Choose a course first"} disabled={!selectedCourse || loading || historyLoading} rows={1} />
+          <textarea ref={composerRef} value={input} onChange={(event) => setInput(event.target.value)} onKeyDown={handleChatKeyDown} maxLength={3000} placeholder={selectedCourse ? `Ask a question about ${selectedCourse.code}...` : "Choose a course first"} disabled={!selectedCourse || loading} rows={1} />
           <div className="ai-composer-actions">
-            <button className="ai-chat-attach" type="button" onClick={() => fileInputRef.current?.click()} disabled={!selectedCourse || loading || historyLoading} aria-label="Attach image" title="Attach image"><ImagePlus size={19} aria-hidden="true" /></button>
-            <button className="ai-chat-send" type="submit" disabled={!selectedCourse || loading || historyLoading || (!input.trim() && !imageForContext)} aria-label="Send" title="Send">
+            <button className="ai-chat-attach" type="button" onClick={() => fileInputRef.current?.click()} disabled={!selectedCourse || loading} aria-label="Attach image" title="Attach image"><ImagePlus size={19} aria-hidden="true" /></button>
+            <button className="ai-chat-send" type="submit" disabled={!selectedCourse || loading || (!input.trim() && !imageForContext)} aria-label="Send" title="Send">
               {loading ? <RefreshCw size={17} className="ai-send-spinner" aria-hidden="true" /> : <ArrowUp size={20} aria-hidden="true" />}
             </button>
           </div>
@@ -910,9 +936,41 @@ export function AiPracticePanel({
   const [error, setError] = useState("");
   const [remaining, setRemaining] = useState<number | null>(null);
   const [secondsRemaining, setSecondsRemaining] = useState(0);
+  const [coursePickerOpen, setCoursePickerOpen] = useState(false);
+  const [courseSearch, setCourseSearch] = useState("");
+  const coursePickerRef = useRef<HTMLDivElement>(null);
+  const coursePickerButtonRef = useRef<HTMLButtonElement>(null);
+  const courseSearchRef = useRef<HTMLInputElement>(null);
   const submitRef = useRef<() => Promise<void>>(async () => undefined);
   const submissionStartedRef = useRef(false);
   const durationSeconds = Number(count) * 60;
+  const sortedCourses = useMemo(
+    () => [...courses].sort((a, b) => Number(Boolean(b.favorite)) - Number(Boolean(a.favorite)) || a.code.localeCompare(b.code)),
+    [courses],
+  );
+  const filteredCourses = sortedCourses.filter((course) => `${course.code} ${course.title}`.toLowerCase().includes(courseSearch.trim().toLowerCase()));
+  const questionTypeLabel = questionType === "MIXED" ? "Mixed" : questionType === "MCQ" ? "Multiple Choice" : "Fill in the Blank";
+  const disabledReason = !courseId ? "Choose a course to continue" : !topic.trim() ? "Add a topic to continue" : "";
+
+  useEffect(() => {
+    if (!coursePickerOpen) return;
+    function closePicker(event: PointerEvent) {
+      if (event.target instanceof Node && !coursePickerRef.current?.contains(event.target)) setCoursePickerOpen(false);
+    }
+    function handlePickerKey(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setCoursePickerOpen(false);
+        coursePickerButtonRef.current?.focus();
+      }
+    }
+    document.addEventListener("pointerdown", closePicker);
+    document.addEventListener("keydown", handlePickerKey);
+    courseSearchRef.current?.focus();
+    return () => {
+      document.removeEventListener("pointerdown", closePicker);
+      document.removeEventListener("keydown", handlePickerKey);
+    };
+  }, [coursePickerOpen]);
 
   useEffect(() => {
     if (!attemptId || submitted || secondsRemaining <= 0) {
@@ -923,8 +981,8 @@ export function AiPracticePanel({
     return () => window.clearTimeout(timer);
   }, [attemptId, secondsRemaining, submitted]);
 
-  async function generate(event: FormEvent) {
-    event.preventDefault();
+  async function generatePractice() {
+    if (!courseId || !topic.trim()) return;
     setLoading(true);
     setError("");
     setQuestions([]);
@@ -954,6 +1012,11 @@ export function AiPracticePanel({
     } finally {
       setLoading(false);
     }
+  }
+
+  async function generate(event: FormEvent) {
+    event.preventDefault();
+    await generatePractice();
   }
 
   async function submitPractice() {
@@ -994,17 +1057,164 @@ export function AiPracticePanel({
   const secondsPart = (secondsRemaining % 60).toString().padStart(2, "0");
   const formattedTime = `${minutesRemaining}:${secondsPart}`;
 
-  return <section className="ai-tool-page">
-    <div className="ai-generated-banner"><span>✦</span><div><strong>AI-Generated Practice</strong><p>These are not official NOUN past questions and will never be added to your question bank. Submitted results are saved in Mock History as AI Practice.</p></div></div>
-    <div className="ai-tool-heading"><div className="eyebrow">CUSTOM PRACTICE</div><h1>Build a practice set.</h1><p>Choose a course, topic, and question count. Generated questions stay separate from the official question bank.</p></div>
-    <form className="ai-practice-form" onSubmit={generate}>
-      <label>Course<select value={courseId} onChange={(event) => setCourseId(event.target.value)} required><option value="">Choose a course</option>{courses.map((course) => <option value={course.id} key={course.id}>{course.code} · {course.title}</option>)}</select></label>
-      <label>Topic<input value={topic} onChange={(event) => setTopic(event.target.value)} maxLength={300} placeholder="e.g. opportunity cost" required/></label>
-      <label>Question Type<select value={questionType} onChange={(event) => setQuestionType(event.target.value as "MCQ" | "FBQ" | "MIXED")}><option value="MCQ">Multiple Choice (MCQ)</option><option value="FBQ">Fill in the Blank (FBQ)</option><option value="MIXED">Mixed</option></select></label>
-      <label>Questions &amp; Time<select value={count} onChange={(event) => setCount(event.target.value)}>{[10, 20, 30, 40, 50].map((value) => <option key={value} value={value}>{value} questions</option>)}</select><span className="practice-time-badge" aria-live="polite">⏱ {Number(count)} mins</span></label>
-      <button className="button" type="submit" disabled={loading || !courseId || !topic.trim()}>{loading ? "Generating…" : "Generate practice"} <span aria-hidden="true">→</span></button>
+  return <section className={practiceStyles.page}>
+    <div className="ai-practice-heading">
+      <div className="eyebrow">CUSTOM PRACTICE</div>
+      <h1>Build a practice set.</h1>
+      <p>Choose a course, topic and question count. Generated questions stay separate from the official question bank.</p>
+    </div>
+    <div className="ai-practice-notice">
+      <Sparkles size={16} aria-hidden="true" />
+      <p>AI-generated practice. Not official NOUN past questions and never added to your question bank. Results are saved in Mock History as AI Practice.</p>
+    </div>
+    <form className="ai-practice-form-redesigned" onSubmit={generate}>
+      {loading ? (
+        <div className="ai-practice-generating" role="status" aria-live="polite">
+          <div className="ai-practice-generating-icon"><LoaderCircle size={25} aria-hidden="true" /></div>
+          <h2>Generating your questions…</h2>
+          <p>{Number(count)} questions on {topic.trim()} · {selectedCourse?.code ?? "your course"}</p>
+          <div className="ai-practice-progress" aria-hidden="true"><span /></div>
+        </div>
+      ) : (
+        <>
+          <div className="ai-practice-fields">
+            <div className="ai-practice-field">
+              <span className="ai-practice-field-label"><b>1</b> Course</span>
+              <div className="ai-practice-course-picker" ref={coursePickerRef}>
+                <button
+                  type="button"
+                  className="ai-practice-course-trigger"
+                  role="combobox"
+                  aria-label={`1 Course, ${selectedCourse ? `${selectedCourse.code} ${selectedCourse.title}` : "Choose a course"}`}
+                  aria-required="true"
+                  aria-expanded={coursePickerOpen}
+                  aria-controls="ai-practice-course-options"
+                  aria-haspopup="listbox"
+                  onClick={() => { setCoursePickerOpen((open) => !open); setCourseSearch(""); }}
+                  onKeyDown={(event) => {
+                    if (event.key === "ArrowDown" || event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      setCoursePickerOpen(true);
+                    }
+                  }}
+                  ref={coursePickerButtonRef}
+                >
+                  {selectedCourse ? (
+                    <>
+                      <span className="ai-practice-course-mark">{selectedCourse.code.slice(0, 1)}</span>
+                      <span className="ai-practice-course-current"><strong>{selectedCourse.code}</strong><small>{selectedCourse.title}</small></span>
+                    </>
+                  ) : <span className="ai-practice-course-placeholder">Choose a course</span>}
+                  <ChevronDown size={17} aria-hidden="true" />
+                </button>
+                {coursePickerOpen && (
+                  <div className="ai-practice-course-menu">
+                    <label className="ai-practice-course-search">
+                      <Search size={16} aria-hidden="true" />
+                      <input
+                        ref={courseSearchRef}
+                        type="search"
+                        aria-label="Filter courses by code or title"
+                        placeholder="Search courses"
+                        value={courseSearch}
+                        onChange={(event) => setCourseSearch(event.target.value)}
+                      />
+                    </label>
+                    <div className="ai-practice-course-options" id="ai-practice-course-options" role="listbox" aria-label="Courses">
+                      {filteredCourses.length ? filteredCourses.map((course) => (
+                        <button
+                          type="button"
+                          role="option"
+                          aria-selected={course.id === courseId}
+                          key={course.id}
+                          onClick={() => {
+                            setCourseId(course.id);
+                            setCoursePickerOpen(false);
+                            setCourseSearch("");
+                            coursePickerButtonRef.current?.focus();
+                          }}
+                        >
+                          <span className="ai-practice-course-mark">{course.code.slice(0, 1)}</span>
+                          <span className="ai-practice-course-current"><strong>{course.code}</strong><small>{course.title}</small></span>
+                        </button>
+                      )) : <p>{courses.length ? "No courses match your search." : "No courses available yet."}</p>}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="ai-practice-field">
+              <label className="ai-practice-field-label" htmlFor="ai-practice-topic"><b>2</b> Topic</label>
+              <div className="ai-practice-topic-wrap">
+                <input id="ai-practice-topic" value={topic} onChange={(event) => setTopic(event.target.value)} maxLength={300} placeholder="e.g. opportunity cost" required />
+                {topic && <button type="button" aria-label="Clear topic" onClick={() => setTopic("")}><X size={17} aria-hidden="true" /></button>}
+              </div>
+              <div className="ai-practice-suggestions" role="group" aria-label="Suggested topics">
+                {["Key definitions", "Important concepts", "Common exam questions"].map((suggestion) => (
+                  <button type="button" key={suggestion} onClick={() => setTopic(suggestion)}><span>{suggestion}</span></button>
+                ))}
+              </div>
+            </div>
+
+            <div className="ai-practice-field">
+              <span className="ai-practice-field-label"><b>3</b> Question type</span>
+              <div className="ai-practice-segments" role="radiogroup" aria-label="Question type">
+                {([
+                  ["MCQ", "Multiple Choice (MCQ)", "MCQ"],
+                  ["FBQ", "Fill in the Blank (FBQ)", "FBQ"],
+                  ["MIXED", "Mixed", "Mixed"],
+                ] as const).map(([value, label, compactLabel]) => (
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={questionType === value}
+                    aria-label={label}
+                    className={questionType === value ? "selected" : ""}
+                    key={value}
+                    onClick={() => setQuestionType(value)}
+                  ><span className="ai-practice-segment-full">{label}</span><span className="ai-practice-segment-short">{compactLabel}</span></button>
+                ))}
+              </div>
+            </div>
+
+            <div className="ai-practice-field">
+              <span className="ai-practice-field-label"><b>4</b> Questions and time</span>
+              <div className="ai-practice-count-options" role="radiogroup" aria-label="Question count and time">
+                {[10, 20, 30, 40, 50].map((value) => (
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={count === String(value)}
+                    className={count === String(value) ? "selected" : ""}
+                    key={value}
+                    onClick={() => setCount(String(value))}
+                  ><strong>{value}</strong><small>{value} mins</small></button>
+                ))}
+              </div>
+            </div>
+
+            <div className="ai-practice-summary" aria-live="polite">
+              <Clock size={17} aria-hidden="true" />
+              <span>{Number(count)} questions · {Number(count)} mins · {questionTypeLabel}{topic.trim() ? ` · ${topic.trim()}` : ""}</span>
+            </div>
+          </div>
+          {error && !questions.length && (
+            <div className="ai-practice-inline-error" role="alert">
+              <div><strong>Couldn&apos;t generate questions. Try again.</strong><p>{error}</p></div>
+              <button type="button" disabled={!courseId || !topic.trim()} onClick={() => void generatePractice()}>Retry</button>
+            </div>
+          )}
+          <div className="ai-practice-submit-wrap">
+            <button className="ai-practice-generate-button" type="submit" disabled={loading || !courseId || !topic.trim()}>
+              Generate practice <ArrowRight size={17} aria-hidden="true" />
+            </button>
+            {disabledReason && <p className="ai-practice-disabled-reason">{disabledReason}</p>}
+          </div>
+        </>
+      )}
     </form>
-    {error && <p className="ai-error" role="alert">{error}</p>}
+    {error && questions.length > 0 && <p className="ai-error" role="alert">{error}</p>}
     {remaining !== null && <small className="ai-usage-note">{remaining} AI requests remaining today</small>}
     {questions.length > 0 && !submitted && question && <div className="ai-practice-session">
       <div className="ai-practice-session-heading">

@@ -2,12 +2,17 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { LockKeyhole } from "lucide-react";
 import "./study-material-actions.css";
 
 export type CourseStudyMaterials = {
   id?: string;
+  code?: string;
   materialPdfUrl?: string | null;
   summaryPdfUrl?: string | null;
+  hasMaterialPdf?: boolean;
+  hasSummaryPdf?: boolean;
+  isAuthenticated?: boolean;
 };
 
 function openPdf(courseId: string | undefined, type: "material" | "summary") {
@@ -19,13 +24,40 @@ function openPdf(courseId: string | undefined, type: "material" | "summary") {
 export function StudyMaterialActions({ course, variant }: { course: CourseStudyMaterials; variant?: "course-card" }) {
   const isCourseCard = variant === "course-card";
   const documents = [
-    { label: "Course Material", url: course.materialPdfUrl, type: "material" as const },
-    { label: "Summary", url: course.summaryPdfUrl, type: "summary" as const },
+    { label: "Course Material", url: course.materialPdfUrl, available: course.hasMaterialPdf, type: "material" as const },
+    { label: "Summary", url: course.summaryPdfUrl, available: course.hasSummaryPdf, type: "summary" as const },
   ];
 
   return <div className={`student-material-actions${isCourseCard ? " course-card-material-actions" : ""}`} aria-label="Study materials">
-    {documents.map(({ label, url, type }) => {
-      const available = Boolean(url?.trim() && course.id);
+    {documents.map(({ label, url, available: reportedAvailable, type }) => {
+      const available = Boolean((reportedAvailable ?? Boolean(url?.trim())) && course.id);
+      const next = course.code ? `/courses/${encodeURIComponent(course.code)}` : "/courses";
+      const signUpHref = `/signup?next=${encodeURIComponent(next)}`;
+      if (available && !course.isAuthenticated) {
+        return isCourseCard ? (
+          <Link
+            className={`course-card-download-btn available sign-in-to-download${label === "Summary" ? " course-card-summary" : ""}`}
+            href={signUpHref}
+            key={label}
+            title={`Create a free account to download the ${label} PDF`}
+            aria-label={`Create a free account to download the ${label} PDF`}
+          >
+            <span className="course-card-download-label"><LockKeyhole size={12} aria-hidden="true"/><span>Create free account</span></span>
+          </Link>
+        ) : (
+          <Link
+            className="student-material-action available student-material-auth-link"
+            href={signUpHref}
+            key={label}
+            title={`Create a free account to download the ${label} PDF`}
+            aria-label={`Create a free account to download the ${label} PDF`}
+          >
+            <span>{label}</span>
+            <strong><LockKeyhole size={11} aria-hidden="true"/> Create account</strong>
+          </Link>
+        );
+      }
+
       return <button
         className={isCourseCard
           ? `course-card-download-btn ${available ? "available" : "unavailable"}${label === "Summary" ? " course-card-summary" : ""}`

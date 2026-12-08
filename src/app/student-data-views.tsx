@@ -6,14 +6,15 @@ import Link from "next/link";
 import {
   Bell,
   BookOpen,
-  Check,
   CheckCheck,
+  CircleCheck,
   ClipboardCheck,
+  CircleX,
   FilePlus2,
   Flag,
   Sparkles,
+  ShieldCheck,
   Trash2,
-  Trophy,
   UserPlus,
   X,
 } from "lucide-react";
@@ -186,7 +187,7 @@ export function StudentCourseContent({
       </div>
     </header>
     {error && <p className="form-error" role="alert">{error}</p>}
-    <StudyMaterialActions course={data?.course ?? course} />
+    {data && <StudyMaterialActions course={data.course} />}
     <div className={`course-detail-grid ${activeModule ? "student-course-detail-active" : ""}`}>
       <main className="detail-main">
         <section className="course-content-section">
@@ -446,7 +447,7 @@ export function StudentProfile({ user, onSave, onDelete, onViewActivity }: {
         <h2 className="student-profile-section-title" id="student-account-heading">Account details</h2>
         <div className="student-account-rows">
           <div className="student-account-row"><div className="student-account-label"><ProfileIcon name="user"/><span>Username</span></div><strong>{user.username}</strong></div>
-          <div className="student-account-row student-email-row"><div className="student-account-label"><ProfileIcon name="mail"/><span>Email address</span></div>{user.email ? <div className="student-email-value"><span>{user.email}</span>{user.emailVerified && <span className="student-email-verified">Verified</span>}</div> : <div className="student-email-value student-email-unlinked"><span>Not linked</span><Link href="/auth/login?linkEmail=1" className="student-link-email">Link email</Link></div>}{!user.email && <small className="student-email-helper">Add an email to log in with Google and recover your account.</small>}</div>
+          <div className="student-account-row student-email-row"><div className="student-account-label student-email-label"><ProfileIcon name="mail"/><span>Email address</span></div>{user.email ? <strong className="student-email-address" title={user.email}>{user.email}</strong> : <div className="student-email-value student-email-unlinked"><span>Not linked</span><Link href="/auth/login?linkEmail=1" className="student-link-email">Link email</Link></div>}{!user.email && <small className="student-email-helper">Add an email to log in with Google and recover your account.</small>}</div>
           <div className="student-account-row student-matric-row"><div className="student-account-label"><ProfileIcon name="id"/><span>Matriculation number</span></div><span className="student-account-value">{user.matriculationNumber}</span><small>One account per matriculation number</small></div>
           <div className="student-account-row"><div className="student-account-label"><ProfileIcon name="calendar"/><span>Date joined</span></div><strong>{createdAt.toLocaleDateString("en-GB", { day: "2-digit", month: "long", year: "numeric" })}</strong></div>
           <div className="student-account-row student-phone-row"><div className="student-account-label"><ProfileIcon name="phone"/><span>Phone number <small>Optional</small></span></div><form className="student-phone-inline-form" onSubmit={(event) => { event.preventDefault(); void save(); }}>{editingPhone ? <input aria-label="Phone number" type="tel" autoComplete="tel" value={phone} onChange={(event) => { setPhone(event.target.value); setSaved(false); setError(""); }} placeholder="Add a phone number"/> : <strong>{phone || "+ Add phone number"}</strong>}<button type={editingPhone ? "submit" : "button"} className="student-add-phone" disabled={saving} onClick={() => { if (!editingPhone) { setPhone(user.phoneNumber ?? ""); setEditingPhone(true); setError(""); } }}>{saving ? "Saving…" : editingPhone ? "Save" : "Edit"}</button></form></div>
@@ -536,12 +537,22 @@ function NotificationTypeIcon({ type }: { type?: string }) {
   if (type === "mock_submitted") return <ClipboardCheck size={18}/>;
   if (type === "question_flagged") return <Flag size={18}/>;
   if (type === "course_requested") return <FilePlus2 size={18}/>;
-  if (type === "request_approved") return <Check size={18}/>;
-  if (type === "request_declined") return <X size={18}/>;
+  if (type === "request_approved") return <CircleCheck size={18}/>;
+  if (type === "request_declined") return <CircleX size={18}/>;
+  if (type === "course_added") return <BookOpen size={18}/>;
+  if (type === "flag_reviewed") return <ShieldCheck size={18}/>;
   if (type === "motivation") return <Sparkles size={18}/>;
-  if (type === "leaderboard_event") return <Trophy size={18}/>;
-  if (type === "leaderboard_admin") return <Trophy size={18}/>;
+  if (type === "leaderboard_event" || type === "leaderboard_admin") return <Sparkles size={18}/>;
   return <BookOpen size={18}/>;
+}
+
+function notificationIconTileClass(type?: string) {
+  if (type === "user_joined") return "bg-[#e9f1fb] text-[#3979b2]";
+  if (type === "mock_submitted" || type === "course_added" || type === "request_approved") return "bg-[#e6f7eb] text-[#0f8d5d]";
+  if (type === "question_flagged" || type === "flag_reviewed" || type === "motivation" || type === "leaderboard_event" || type === "leaderboard_admin") return "bg-[#fff3dc] text-[#bd8230]";
+  if (type === "course_requested") return "bg-[#eeebfa] text-[#6b4fb8]";
+  if (type === "request_declined") return "bg-[#fdecec] text-[#d4535b]";
+  return "bg-[#e6f7eb] text-[#0f8d5d]";
 }
 
 export function NotificationCenter({ onSelect, role }: {
@@ -639,11 +650,9 @@ export function NotificationCenter({ onSelect, role }: {
     setBusy(true);
     setError("");
     try {
-      const response = await fetch("/api/notifications", {
+      const response = await fetch("/api/notifications/mark-all-read", {
         method: "POST",
         credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "mark_all_read" }),
       });
       const data = await response.json() as { unreadCount?: number; error?: string };
       if (!response.ok) throw new Error(data.error || "Could not mark notifications as read.");
@@ -683,8 +692,8 @@ export function NotificationCenter({ onSelect, role }: {
         : item));
       setUnreadCount((count) => Math.max(0, count - 1));
       try {
-        const response = await fetch("/api/notifications", {
-          method: "PATCH",
+        const response = await fetch("/api/notifications/mark-read", {
+          method: "POST",
           credentials: "include",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ id: notification.id }),
@@ -704,63 +713,63 @@ export function NotificationCenter({ onSelect, role }: {
     await onSelect(notification);
   }
 
-  return <div className={`notification-center ${role}`} ref={containerRef}>
+  return <div className={`notification-center ${role} relative z-[35] shrink-0`} ref={containerRef}>
     <button
       ref={triggerRef}
       type="button"
-      className="notification-center-trigger"
+      className="relative flex h-11 w-11 items-center justify-center rounded-full text-[#0f8d5d] hover:bg-[#f0f8f2] focus-visible:outline-2 focus-visible:outline-[#0f8d5d]"
       aria-label={`Notifications, ${unreadCount} unread`}
       aria-expanded={open}
       aria-controls="notification-center-panel"
       onClick={() => setOpen((value) => !value)}
     >
-      <NotificationBellIcon/>{unreadCount > 0 && <b>{unreadCount > 9 ? "9+" : unreadCount}</b>}
+      <NotificationBellIcon/>{unreadCount > 0 && <b className="absolute -top-0.5 -right-0.5 flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[#d4535b] px-1 text-[11px] font-bold text-white ring-2 ring-white">{unreadCount > 9 ? "9+" : unreadCount}</b>}
     </button>
     {!open && error && <div className="notification-center-toast" role="alert">
       <span>{error}</span><button type="button" aria-label="Dismiss notification error" onClick={() => setError("")}><X size={14}/></button>
     </div>}
-    {open && <section id="notification-center-panel" className="notification-center-panel" role="dialog" aria-modal="false" aria-labelledby="notification-center-title">
-      <header>
-        <div>
-          <strong id="notification-center-title">Notifications</strong>
-          <small>{unreadCount ? `${unreadCount} unread` : "All caught up"}</small>
+    {open && <section id="notification-center-panel" className="fixed left-3 right-3 top-[68px] z-40 flex max-h-[72vh] flex-col overflow-hidden rounded-[18px] border border-[#dfe9e2] bg-white shadow-xl md:absolute md:left-auto md:right-0 md:top-full md:mt-2 md:w-[380px]" role="dialog" aria-modal="false" aria-labelledby="notification-center-title">
+      <header className="flex shrink-0 items-center justify-between gap-2 border-b border-[#eef2ef] px-4 py-3.5">
+        <div className="min-w-0">
+          <strong id="notification-center-title" className="block font-serif text-[18px] font-bold leading-tight text-[#132019]">Notifications</strong>
+          <small className="mt-1 block text-[12px] text-[#5b6b62]">{unreadCount ? `${unreadCount} unread` : "All caught up"}</small>
         </div>
-        <div className="notification-center-header-actions">
-          {unreadCount > 0 && <button type="button" className="notification-center-mark-all" disabled={busy} onClick={() => void markAllRead()}><CheckCheck size={14}/>Mark all as read</button>}
-          <button type="button" className="notification-center-close" aria-label="Close notifications" onClick={() => closePanel(true)}><X size={17}/></button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button type="button" className="inline-flex h-[34px] items-center gap-1.5 whitespace-nowrap rounded-[12px] border border-[#bfe3cd] bg-[#f0f8f2] px-2.5 text-[12px] font-semibold text-[#0f8d5d] disabled:cursor-not-allowed disabled:opacity-45" disabled={busy || unreadCount === 0} onClick={() => void markAllRead()}><CheckCheck size={14}/>Mark all as read</button>
+          <button type="button" className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-[10px] bg-neutral-100 text-neutral-600" aria-label="Close notifications" onClick={() => closePanel(true)}><X size={17}/></button>
         </div>
       </header>
-      {error && <p className="notification-center-error" role="alert">{error}</p>}
-      <div className="notification-center-list">
+      {error && <p className="shrink-0 px-4 py-2 text-xs text-[#d4535b]" role="alert">{error}</p>}
+      <div className="min-h-0 flex-1 divide-y divide-[#eef2ef] overflow-y-auto">
         {notifications.length ? notifications.map((notification) => {
           const isRead = Boolean(notification.isRead || notification.read || notification.readAt);
           const action = notificationAction(notification.type);
           return <button
             type="button"
             key={notification.id}
-            className={`notification-center-item ${isRead ? "read" : "unread"}`}
+            className={`flex w-full cursor-pointer items-start gap-3 px-4 py-3 text-left transition ${isRead ? "bg-white hover:bg-neutral-50" : "bg-[#f0f8f2]"}`}
             onClick={() => void selectNotification(notification)}
           >
-            <span className={`notification-center-icon notification-type-${notification.type || "default"}`}><NotificationTypeIcon type={notification.type}/></span>
-            <span className="notification-center-item-copy">
-              <strong>{notification.title || notification.message}</strong>
-              {notification.title && <span className="notification-center-message">{notification.message}</span>}
-              {action && <span className="notification-center-action">{action}</span>}
-              <time>{notificationTime(notification.createdAt)}</time>
+            <span className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${notificationIconTileClass(notification.type)}`}><NotificationTypeIcon type={notification.type}/></span>
+            <span className="min-w-0 flex-1">
+              <strong className={`block break-words text-[13px] leading-snug ${isRead ? "font-normal text-[#5b6b62]" : "font-semibold text-[#132019]"}`}>{notification.title || notification.message}</strong>
+              {notification.title && <span className={`mt-0.5 block break-words text-[13px] leading-snug ${isRead ? "font-normal text-[#5b6b62]" : "font-semibold text-[#132019]"}`}>{notification.message}</span>}
+              {action && <span className="mt-1 block text-[12px] font-semibold text-[#0f8d5d]">{action}</span>}
+              <time className="mt-1 block text-[12px] text-[#5b6b62]">{notificationTime(notification.createdAt)}</time>
             </span>
-            {!isRead && <i className="notification-center-unread-dot" aria-label="Unread"/>}
+            {!isRead && <i className="mt-2 h-2 w-2 shrink-0 rounded-full bg-[#0f8d5d]" aria-label="Unread"/>}
           </button>;
-        }) : <div className="notification-center-empty">
-          <span><Bell size={20}/></span>
-          <strong>You&apos;re all caught up</strong>
-          <small>New activity will show up here.</small>
+        }) : <div className="flex flex-col items-center justify-center px-4 py-8 text-center text-[#5b6b62]">
+          <span className="mb-2 flex h-9 w-9 items-center justify-center rounded-xl bg-[#e6f7eb] text-[#0f8d5d]"><Bell size={20}/></span>
+          <strong className="text-sm font-semibold">You&apos;re all caught up</strong>
+          <small className="mt-1 text-xs">New activity will show up here.</small>
         </div>}
       </div>
-      {notifications.length > 0 && <footer className="notification-center-footer">
+      <footer className="shrink-0 border-t border-[#eef2ef] bg-white px-4 py-2.5 text-center">
         {confirmClear
-          ? <div className="notification-center-clear-confirm"><span>Clear all notifications?</span><button type="button" disabled={busy} onClick={() => setConfirmClear(false)}>Cancel</button><button type="button" disabled={busy} onClick={() => void clearAll()}>Clear</button></div>
-          : <button type="button" className="notification-center-clear" onClick={() => setConfirmClear(true)}><Trash2 size={13}/>Clear all</button>}
-      </footer>}
+          ? <div className="flex flex-wrap items-center justify-center gap-3 text-[12px]"><span className="text-[#5b6b62]">Clear all notifications?</span><button type="button" className="font-semibold text-[#5b6b62] hover:text-neutral-900" disabled={busy} onClick={() => setConfirmClear(false)}>Cancel</button><button type="button" className="font-semibold text-[#d4535b] disabled:opacity-45" disabled={busy} onClick={() => void clearAll()}>Clear</button></div>
+          : <button type="button" className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap text-[12px] font-semibold text-[#5b6b62] hover:text-[#d4535b] disabled:cursor-not-allowed disabled:opacity-45" disabled={!notifications.length || busy} onClick={() => setConfirmClear(true)}><Trash2 size={13}/>Clear all</button>}
+      </footer>
     </section>}
   </div>;
 }

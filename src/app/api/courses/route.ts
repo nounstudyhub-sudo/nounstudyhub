@@ -23,12 +23,18 @@ export async function GET(request: Request) {
     ]);
     const countsByCourse = new Map(questionCounts.map((row) => [idString(row._id), row.count]));
     const modulesByCourse = new Map(moduleCounts.map((row) => [idString(row._id), row.count]));
-    const courses = rows.map((course) => ({
-      ...withId(course),
-      questionCount: countsByCourse.get(idString(course._id)) ?? 0,
-      moduleCount: modulesByCourse.get(idString(course._id)) ?? 0,
-      favorite: savedIds.has(idString(course._id)),
-    }));
+    const courses = rows.map((course) => {
+      const { materialPdfUrl, summaryPdfUrl, ...publicCourse } = withId(course);
+      return {
+        ...publicCourse,
+        questionCount: countsByCourse.get(idString(course._id)) ?? 0,
+        moduleCount: modulesByCourse.get(idString(course._id)) ?? 0,
+        favorite: savedIds.has(idString(course._id)),
+        hasMaterialPdf: Boolean(materialPdfUrl?.trim()),
+        hasSummaryPdf: Boolean(summaryPdfUrl?.trim()),
+        isAuthenticated: Boolean(user),
+      };
+    });
     return Response.json({ courses });
   } catch (error) {
     console.error(`[courses] MongoDB query failed (${error instanceof Error ? error.name : "unknown error"}).`);

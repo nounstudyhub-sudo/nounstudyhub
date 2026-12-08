@@ -1,6 +1,6 @@
 import mongoose from "mongoose";
 import { connectToDatabase } from "@/db";
-import { Course, FlaggedQuestion, Question, objectIdOrNull } from "@/db/models";
+import { Course, FlaggedQuestion, Question, User, objectIdOrNull } from "@/db/models";
 import { requireAdmin } from "@/lib/auth";
 import { createNotification } from "@/lib/notifications";
 
@@ -13,6 +13,22 @@ type QuestionFields = {
   correctAnswer: string;
   explanation: string | null;
 };
+
+async function resolveReporterId(identity: unknown) {
+  const value = String(identity ?? "").trim();
+  if (!value) return null;
+
+  const mongoId = objectIdOrNull(value);
+  if (mongoId) {
+    const user = await User.findById(mongoId).select("_id").lean();
+    if (user) return user._id;
+  }
+
+  const user = await User.findOne({
+    $or: [{ supabaseUserId: value }, { email: value.toLowerCase() }],
+  }).collation({ locale: "en", strength: 2 }).select("_id").lean();
+  return user?._id ?? null;
+}
 
 function validateQuestionFields(payload: Record<string, unknown>, questionType: string): QuestionFields | null {
   const question = typeof payload.question === "string" ? payload.question.trim() : "";
@@ -62,6 +78,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     }
 
     await connectToDatabase();
+    const storedFlag = await FlaggedQuestion.findById(flagId).select("userId").lean();
+    const reporterIdentity = storedFlag?.userId;
     const session = await mongoose.startSession();
     const outcome: {
       response: { status: string } | null;
@@ -81,15 +99,16 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
         const question = await Question.findById(flag.questionId).session(session);
         if (!question) {
           if (action === "delete") {
+            const course = await Course.findById(flag.courseId).select("code").session(session).lean();
             flag.status = "deleted";
             flag.resolvedAt = new Date();
             flag.resolvedBy = "Admin";
             await flag.save({ session });
             outcome.notifications = [{
-              userId: flag.userId,
+              userId: reporterIdentity ?? flag.userId,
               questionId: flag.questionId.toString(),
               questionText: "",
-              courseCode: "the course",
+              courseCode: course?.code ?? "the course",
               action: "removed",
             }];
             outcome.response = { status: "deleted" };
@@ -149,7 +168,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
         flag.resolvedBy = "Admin";
         await flag.save({ session });
         outcome.notifications = [{
-          userId: flag.userId,
+          userId: reporterIdentity ?? flag.userId,
           questionId: flag.questionId.toString(),
           questionText: originalQuestion,
           courseCode,
@@ -165,26 +184,36 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     const response = outcome.response;
     if (!response) return Response.json({ error: "Flagged question not found." }, { status: 404 });
     for (const notification of outcome.notifications) {
-      const reporterId = objectIdOrNull(notification.userId);
-      if (!reporterId) {
-        console.error(`[notification-trigger] source=flag-review flagId=${flagId.toString()} has no valid reporter id.`);
-      } else {
-        const snippet = notification.questionText.trim().slice(0, 100);
-        const subject = snippet ? `Your report for “${snippet}”` : "Your flagged question report";
-        await createNotification("flag-review", {
-          recipientType: "student",
-          recipientId: reporterId,
-          type: "flag_reviewed",
-          title: "Flagged question reviewed",
-          message: `${subject} in ${notification.courseCode} has been ${notification.action}.`,
-          link: "/dashboard?view=history",
-          meta: {
-            flagId,
-            questionId: notification.questionId,
-            courseCode: notification.courseCode,
-            action: notification.action,
-          },
-        });
+      try {
+        const reporterId = await resolveReporterId(notification.userId);
+        if (!reporterId) {
+          console.error(`[NotifyStudentFlagReviewError] Could not resolve reporter for flag ${flagId.toString()}.`);
+        } else {
+          const message = notification.action === "dismissed"
+            ? `Your flagged question in ${notification.courseCode} was reviewed and dismissed. It remains in the question bank.`
+            : notification.action === "removed"
+              ? `Your flagged question in ${notification.courseCode} was reviewed and removed from the question bank.`
+              : `Your flagged question in ${notification.courseCode} was reviewed and updated.`;
+          const notificationCreated = await createNotification("flag-review", {
+            recipientType: "student",
+            recipientId: reporterId,
+            type: "flag_reviewed",
+            title: "Flagged question reviewed",
+            message,
+            link: `/courses/${encodeURIComponent(notification.courseCode)}`,
+            meta: {
+              flagId,
+              questionId: notification.questionId,
+              courseCode: notification.courseCode,
+              action: notification.action,
+            },
+          });
+          if (!notificationCreated) {
+            console.error(`[NotifyStudentFlagReviewError] Could not notify reporter for flag ${flagId.toString()}.`);
+          }
+        }
+      } catch (error) {
+        console.error("[NotifyStudentFlagReviewError]", error);
       }
     }
     return Response.json({ id: flagId.toString(), status: response.status });

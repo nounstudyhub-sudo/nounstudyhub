@@ -17,6 +17,7 @@ export async function GET(request: NextRequest) {
   const origin = getPublicOrigin(request);
   const code = url.searchParams.get("code");
   const next = url.searchParams.get("next");
+  const isRecoveryFlow = next === "/reset-password" || url.searchParams.get("type") === "recovery";
   const redirectTo = getStudentRedirect(next);
   let supabaseResponse = NextResponse.next({ request });
 
@@ -34,8 +35,13 @@ export async function GET(request: NextRequest) {
     supabaseResponse.cookies.getAll().forEach((cookie) => response.cookies.set(cookie));
     return response;
   };
+  const recoveryErrorRedirect = () => {
+    const response = NextResponse.redirect(new URL("/reset-password?expired=1", origin));
+    supabaseResponse.cookies.getAll().forEach((cookie) => response.cookies.set(cookie));
+    return response;
+  };
 
-  if (!code) return errorRedirect();
+  if (!code) return isRecoveryFlow ? recoveryErrorRedirect() : errorRedirect();
 
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim()
     || process.env.SUPABASE_URL?.trim();
@@ -43,7 +49,7 @@ export async function GET(request: NextRequest) {
     || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
   if (!supabaseUrl || !supabaseKey) {
     console.error("[auth-callback] Supabase identity verification configuration is missing.");
-    return errorRedirect();
+    return isRecoveryFlow ? recoveryErrorRedirect() : errorRedirect();
   }
 
   try {
@@ -69,10 +75,14 @@ export async function GET(request: NextRequest) {
     const { data, error } = await supabase.auth.exchangeCodeForSession(code);
     if (error || !data.user) {
       console.error("[auth-callback] Supabase authorization-code exchange failed:", error);
-      return errorRedirect();
+      return isRecoveryFlow ? recoveryErrorRedirect() : errorRedirect();
     }
 
     const authUser = data.user;
+    if (isRecoveryFlow) {
+      return redirectWithCookies("/reset-password?recovery=1");
+    }
+
     const email = authUser.email?.trim().toLowerCase();
     if (!email || !authUser.email_confirmed_at) {
       console.error("[auth-callback] Provider returned an identity without a verified email.", {
@@ -81,10 +91,6 @@ export async function GET(request: NextRequest) {
         emailVerified: Boolean(authUser.email_confirmed_at),
       });
       return errorRedirect();
-    }
-
-    if (next === "/reset-password") {
-      return redirectWithCookies("/reset-password?recovery=1");
     }
 
     await connectToDatabase();
@@ -222,6 +228,6 @@ export async function GET(request: NextRequest) {
     return response;
   } catch (error) {
     console.error("[auth-callback] Mongo identity linking failed:", error);
-    return errorRedirect();
+    return isRecoveryFlow ? recoveryErrorRedirect() : errorRedirect();
   }
 }

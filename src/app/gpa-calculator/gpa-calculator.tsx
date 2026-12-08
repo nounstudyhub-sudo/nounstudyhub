@@ -33,6 +33,19 @@ type DraftCourse = {
   score: string;
 };
 
+const semesterOptions = [
+  "100L First Semester",
+  "100L Second Semester",
+  "200L First Semester",
+  "200L Second Semester",
+  "300L First Semester",
+  "300L Second Semester",
+  "400L First Semester",
+  "400L Second Semester",
+  "500L First Semester",
+  "500L Second Semester",
+];
+
 function freshDraft(key: string): DraftCourse {
   return { key, courseCode: "", courseTitle: "", creditUnit: "", score: "" };
 }
@@ -53,7 +66,7 @@ export default function GpaCalculator({ courses }: { courses: CourseOption[] }) 
   const [semesters, setSemesters] = useState<Semester[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
-  const [semesterName, setSemesterName] = useState("2026 First Semester");
+  const [semesterName, setSemesterName] = useState("");
   const [drafts, setDrafts] = useState<DraftCourse[]>([freshDraft("course-1")]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -136,7 +149,7 @@ export default function GpaCalculator({ courses }: { courses: CourseOption[] }) 
     } satisfies GpaCourse)), [evaluatedDrafts]);
   const invalidEnteredRows = evaluatedDrafts.some((entry) => entry.messages.length > 0);
   const draftTotals = calculateGpaTotals(validCourses);
-  const canSave = validCourses.length > 0 && !invalidEnteredRows && semesterName.trim().length > 0 && !saving && !loading;
+  const canSave = validCourses.length > 0 && !invalidEnteredRows && semesterOptions.includes(semesterName) && !saving && !loading;
   const comparisonSemesters = editingId ? semesters.filter((semester) => semester.id !== editingId) : semesters;
   const comparisonTotals = comparisonSemesters.reduce((sum, semester) => ({
     credits: sum.credits + semester.total_credits,
@@ -163,7 +176,7 @@ export default function GpaCalculator({ courses }: { courses: CourseOption[] }) 
   }
 
   function resetForm(message = "") {
-    setSemesterName("2026 First Semester");
+    setSemesterName("");
     setDrafts([freshDraft(`course-${nextRowNumber.current++}`)]);
     setEditingId(null);
     setOpenPickerId(null);
@@ -202,7 +215,7 @@ export default function GpaCalculator({ courses }: { courses: CourseOption[] }) 
   }
 
   function editSemester(semester: Semester) {
-    setSemesterName(semester.semester_name);
+    setSemesterName(semesterOptions.includes(semester.semester_name) ? semester.semester_name : "");
     setDrafts(semester.courses.map((course, index) => ({
       key: `edit-${semester.id}-${index}`,
       courseCode: course.course_code,
@@ -291,18 +304,17 @@ export default function GpaCalculator({ courses }: { courses: CourseOption[] }) 
 
       <section className={styles.card} ref={semesterCardRef}>
         <div className={styles.cardHeading}>
-          <div><h2>This semester</h2><p>Enter your course results to calculate your GPA.</p></div>
+          <div><h2>Add new semester’s results</h2><p>Enter your course results to calculate your GPA.</p></div>
           {editingId && <button className={styles.cancelEdit} type="button" onClick={() => resetForm()}>Cancel edit</button>}
         </div>
-        <label className={styles.semesterLabel} htmlFor="semester-name">Semester name</label>
-        <input
-          className={styles.textInput}
-          id="semester-name"
-          maxLength={120}
-          value={semesterName}
-          onChange={(event) => setSemesterName(event.target.value)}
-          placeholder="e.g. 2026 First Semester"
-        />
+        <label className={styles.semesterLabel} htmlFor="semester-name">Select semester</label>
+        <div className={styles.selectWrap}>
+          <select id="semester-name" required value={semesterName} onChange={(event) => setSemesterName(event.target.value)}>
+            <option value="" disabled>Select a semester</option>
+            {semesterOptions.map((option) => <option value={option} key={option}>{option}</option>)}
+          </select>
+          <ChevronDown size={14} aria-hidden="true" />
+        </div>
 
         <div className={styles.courseRows}>
           {drafts.map((draft) => {
@@ -413,7 +425,7 @@ export default function GpaCalculator({ courses }: { courses: CourseOption[] }) 
           })}
         </div>
         {!validCourses.length && !invalidEnteredRows && <p className={styles.rowError}>No valid courses yet. Complete one course to enable saving.</p>}
-        {!semesterName.trim() && <p className={styles.rowError}>Enter a semester name.</p>}
+        {!semesterOptions.includes(semesterName) && <p className={styles.rowError}>Select a semester.</p>}
 
         <button className={styles.addCourse} type="button" onClick={addCourse}><Plus size={17} aria-hidden="true" /> Add course</button>
       </section>

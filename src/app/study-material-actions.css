@@ -4,6 +4,8 @@
 .student-material-action strong { flex:0 0 auto; font-size:8px; font-weight:750; }
 .student-material-action.available { border-color:#cfe6d4; color:#16734c; cursor:pointer; }
 .student-material-action.available:hover { background:#f0f9f2; }
+.student-material-auth-link { text-decoration:none; }
+.student-material-auth-link strong { display:flex; align-items:center; gap:4px; }
 .student-material-action.unavailable { background:#f7f8f7; color:#9b6251; cursor:not-allowed; }
 .guest-courses .course-card h3 { min-height:0; }
 .guest-courses .course-card p { min-height:0; }
@@ -15,6 +17,8 @@
 .course-card-download-label > span { flex:0 0 auto; overflow:visible; font-size:inherit; font-weight:inherit; line-height:inherit; white-space:nowrap; }
 .course-card-download-label > .course-card-download-arrow { font-size:14px; line-height:1; }
 .course-card-download-btn.available:hover { border-color:#0b6e48; background:#0b6e48; color:#fff; }
+.course-card-download-btn.sign-in-to-download { text-decoration:none; }
+.course-card-download-btn.sign-in-to-download .course-card-download-label { gap:4px; font-size:11px; }
 .course-card-download-btn.course-card-summary.available { border:1.5px solid #0f8d5d; background:#fff; color:#0f8d5d; }
 .course-card-download-btn.course-card-summary.available:hover { background:#f0f8f2; color:#0f8d5d; }
 .course-card-download-btn:focus-visible { outline:2px solid #0f8d5d; outline-offset:2px; }

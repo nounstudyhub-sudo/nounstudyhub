@@ -1,6 +1,6 @@
 import mongoose from "mongoose";
 import { connectToDatabase } from "@/db";
-import { Course, FlaggedQuestion, Question, QuestionBank, idString, objectIdOrNull, withId } from "@/db/models";
+import { Course, FlaggedQuestion, Question, QuestionBank, User, idString, objectIdOrNull, withId } from "@/db/models";
 import { requireUser, safeText } from "@/lib/auth";
 import { processFlagAudit } from "@/lib/flag-question-audit";
 import { createNotification } from "@/lib/notifications";
@@ -27,10 +27,12 @@ export async function POST(request: Request) {
     if (userId !== user.id) return Response.json({ error: "You can only flag questions for your account." }, { status: 403 });
 
     await connectToDatabase();
+    const reporter = await User.findById(user._id).select("_id username email").lean();
+    if (!reporter) return Response.json({ error: "Please log in to flag a question." }, { status: 401 });
     const question = await Question.findOne({ _id: questionObjectId, courseId: courseObjectId }).select("bankId").lean();
     if (!question) return Response.json({ error: "Question not found for this course." }, { status: 404 });
 
-    const existing = await FlaggedQuestion.findOne({ questionId: questionObjectId, userId: user.id }).lean();
+    const existing = await FlaggedQuestion.findOne({ questionId: questionObjectId, userId: reporter._id }).lean();
     if (existing) return Response.json({ flag: withId(existing), alreadyFlagged: true });
 
     const [course, bank] = await Promise.all([
@@ -46,7 +48,7 @@ export async function POST(request: Request) {
         const [flag] = await FlaggedQuestion.create([{
           questionId: questionObjectId,
           courseId: courseObjectId,
-          userId: user.id,
+          userId: reporter._id,
           reason: safeText(reason, 160) || "Flagged during mock",
           status: "raw_student_flag",
           origin: "RAW_FALLBACK",
@@ -55,7 +57,7 @@ export async function POST(request: Request) {
       });
     } catch (error) {
       if (error && typeof error === "object" && "code" in error && error.code === 11000) {
-        const duplicate = await FlaggedQuestion.findOne({ questionId: questionObjectId, userId: user.id }).lean();
+        const duplicate = await FlaggedQuestion.findOne({ questionId: questionObjectId, userId: reporter._id }).lean();
         if (duplicate) return Response.json({ flag: withId(duplicate), alreadyFlagged: true });
       }
       throw error;
@@ -64,21 +66,27 @@ export async function POST(request: Request) {
     }
     const createdFlag = responseFlag.value;
     if (!createdFlag) throw new Error("Flag submission transaction did not commit.");
-    await createNotification("mock-flag", {
+    const notificationCreated = await createNotification("mock-flag", {
       recipientType: "admin",
       recipientId: null,
       type: "question_flagged",
       title: "New flagged question",
-      message: `${user.username} flagged a question in ${course.code} (${bank.year}).`,
+      message: `${reporter.username} flagged a question in ${course.code}: ${safeText(reason, 160) || "Flagged during mock"}`,
       link: `/admin/flagged-questions?flagId=${createdFlag.id}`,
       meta: {
         flagId: createdFlag.id,
         questionId: idString(questionObjectId),
         courseId: idString(courseObjectId),
         courseCode: course.code,
-        reporterId: user._id,
+        reporterId: reporter._id,
+        reporterUsername: reporter.username,
+        reporterEmail: reporter.email ?? null,
+        bankYear: bank.year,
       },
     });
+    if (!notificationCreated) {
+      console.error("[NotifyAdminFlagError]", new Error(`Could not create admin notification for flag ${createdFlag.id}.`));
+    }
     let processedFlag = createdFlag;
     try {
       const audited = await processFlagAudit(createdFlag.id);

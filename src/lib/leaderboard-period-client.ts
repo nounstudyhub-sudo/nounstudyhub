@@ -28,9 +28,14 @@ export function getServerLeaderboardPeriod(): LeaderboardPeriod {
   return "last30";
 }
 
-export function updateLeaderboardPeriodUrl(period: LeaderboardPeriod) {
+export function updateLeaderboardPeriodUrl(
+  period: LeaderboardPeriod,
+  replace?: (href: string, options: { scroll: false }) => void,
+) {
   const url = new URL(window.location.href);
   url.searchParams.set("period", period);
+  const href = `${url.pathname}${url.search}${url.hash}`;
+  if (replace) replace(href, { scroll: false });
   window.history.replaceState(window.history.state, "", url);
   window.dispatchEvent(new Event(periodChangeEvent));
 }

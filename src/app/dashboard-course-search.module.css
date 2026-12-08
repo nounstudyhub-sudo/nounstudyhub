@@ -1,6 +1,6 @@
 .wrapper {
   position: relative;
-  z-index: 10;
+  z-index: 20;
   width: min(100%, 640px);
   margin-top: 20px;
 }
