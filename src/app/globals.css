@@ -75,11 +75,8 @@ a { color:inherit; text-decoration:none; }
 .course-search-empty-state > .course-search-empty-icon { background:#e6f7eb; color:#0f8d5d; }
 .course-search-empty-state > h3 { margin:0 0 5px; color:#132019; font-family:Georgia,"Times New Roman",serif; font-size:17px; font-weight:700; line-height:1.3; }
 .course-search-empty-state > .course-search-empty-subtitle { margin:0 0 18px!important; color:#5b6b62; font-family:inherit; font-size:14px; line-height:1.5; }
-.course-search-help { display:inline-flex; width:auto; max-width:100%; align-items:center; justify-content:center; gap:8px; padding:10px 18px; border:1px solid #dfe9e2; border-radius:999px; background:#fff; color:#132019; box-shadow:0 2px 8px rgba(19,32,25,.08); font-family:inherit; font-size:14px; font-weight:600; letter-spacing:normal; line-height:1.25; text-decoration:none; transition:border-color .15s ease,color .15s ease,background-color .15s ease; }
-.course-search-help svg { width:18px; height:18px; flex:0 0 18px; color:#25D366; fill:currentColor; }
-.course-search-help:hover { border-color:#0f8d5d; background:#fff; color:#0b6e48; }
+.course-search-help svg { fill:currentColor; }
 .course-search-help:focus-visible { outline:3px solid rgba(15,141,93,.28); outline-offset:3px; }
-@media (max-width:480px) { .course-search-help { width:min(320px,100%); } }
 .student-sidebar nav button > svg { width:16px; height:16px; flex:0 0 16px; color:#9eaba2; }
 .student-sidebar nav button.active > svg { color:var(--green); }
 /* saved courses */

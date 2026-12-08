@@ -398,7 +398,7 @@ const LeaderboardNotificationStateSchema = new Schema({
 LeaderboardNotificationStateSchema.index({ userId: 1 }, { unique: true, name: "leaderboard_notification_state_user_unique" });
 
 const SemesterResultCourseSchema = new Schema({
-  course_code: { type: String, required: true, trim: true, uppercase: true, maxlength: 20 },
+  course_code: { type: String, required: true, trim: true, uppercase: true, maxlength: 160 },
   course_title: { type: String, required: true, trim: true, maxlength: 160 },
   credit_unit: { type: Number, required: true, min: 1, max: 6, validate: Number.isInteger },
   score: { type: Number, required: true, min: 0, max: 100 },

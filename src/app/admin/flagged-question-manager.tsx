@@ -392,7 +392,6 @@ export default function FlaggedQuestionManager({ onCountsChange }: { onCountsCha
 
   return <>
     <div className="flagged-page-intro">
-      <span>ADMIN / FLAGGED QUESTIONS</span>
       <h2>Flagged questions</h2>
       <p>AI audit corrections and student reports in one queue.</p>
     </div>

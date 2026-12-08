@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Search, X } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { getStudentCourseHref } from "@/lib/student-view-routing";
 import type { CourseStudyMaterials } from "./study-material-actions";
 import styles from "./dashboard-course-search.module.css";
 
@@ -44,7 +45,7 @@ export default function DashboardCourseSearch({ courses }: { courses: Course[] }
       .slice(0, 6);
   }, [courses, normalizedQuery]);
   const results = query === debouncedQuery ? matchingCourses : [];
-  const allResultsHref = `/courses?search=${encodeURIComponent(query.trim())}`;
+  const allResultsHref = `/courses/all?q=${encodeURIComponent(query.trim())}`;
   const activeDescendant = highlightedIndex >= 0 && results[highlightedIndex]
     ? `${listboxId}-option-${highlightedIndex}`
     : undefined;
@@ -94,7 +95,7 @@ export default function DashboardCourseSearch({ courses }: { courses: Course[] }
       event.preventDefault();
       const selected = results[highlightedIndex];
       closeDropdown();
-      router.push(selected ? `/courses/${encodeURIComponent(selected.code)}` : allResultsHref);
+      router.push(selected ? getStudentCourseHref(selected.code) : allResultsHref);
     }
   }
 
@@ -166,7 +167,7 @@ export default function DashboardCourseSearch({ courses }: { courses: Course[] }
               <Link
                 key={course.id}
                 id={`${listboxId}-option-${index}`}
-                href={`/courses/${encodeURIComponent(course.code)}`}
+                href={getStudentCourseHref(course.code)}
                 role="option"
                 aria-selected={highlightedIndex === index}
                 className={`${styles.resultRow}${highlightedIndex === index ? ` ${styles.highlighted}` : ""}`}

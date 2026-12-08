@@ -6,6 +6,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ArrowDown, ArrowRight, ArrowUp, BookOpen, Check, ChevronDown, ChevronRight, ClipboardCheck, Clock, Copy, ImagePlus, LoaderCircle, RefreshCw, Search, Sparkles, TrendingUp, Trash2, X } from "lucide-react";
 import practiceStyles from "./ai-practice.module.css";
+import studyAssistantStyles from "./study-assistant.module.css";
 
 export type AiCourse = { id: string; code: string; title: string; favorite?: boolean };
 type ChatImage = { mimeType: string; data: string };
@@ -224,8 +225,11 @@ export function AiStudyAssistant({
   useEffect(() => {
     const textarea = composerRef.current;
     if (!textarea) return;
+    const styles = window.getComputedStyle(textarea);
+    const lineHeight = Number.parseFloat(styles.lineHeight) || 24;
+    const verticalPadding = Number.parseFloat(styles.paddingTop) + Number.parseFloat(styles.paddingBottom);
     textarea.style.height = "auto";
-    textarea.style.height = `${Math.min(textarea.scrollHeight, 5 * 24)}px`;
+    textarea.style.height = `${Math.min(textarea.scrollHeight, lineHeight * 5 + verticalPadding)}px`;
   }, [input]);
 
   useEffect(() => {
@@ -425,7 +429,7 @@ export function AiStudyAssistant({
     </button>;
   }
 
-  return <section className="ai-tool-page ai-study-assistant">
+  return <section className={`${studyAssistantStyles.page} ai-tool-page ai-study-assistant`}>
     <header className="ai-study-heading">
       <div className="eyebrow">STUDY ASSISTANT</div>
       <h1>Ask your study tutor.</h1>
@@ -434,6 +438,8 @@ export function AiStudyAssistant({
     <div ref={coursePickerRef} className={`ai-course-picker ai-study-course-picker${coursePickerOpen ? " picker-open" : ""}`} aria-busy={coursesLoading} onBlur={(event) => {
       const nextTarget = event.relatedTarget;
       if (nextTarget instanceof Node && !event.currentTarget.contains(nextTarget)) setCoursePickerOpen(false);
+    }} onKeyDown={(event) => {
+      if (event.key === "Escape") setCoursePickerOpen(false);
     }}>
       {selectedCourse && !coursePickerOpen
         ? <button type="button" className="ai-selected-course" onClick={() => {
@@ -445,7 +451,7 @@ export function AiStudyAssistant({
             <span className="ai-course-change">Change <ChevronRight size={15} aria-hidden="true" /></span>
           </button>
         : <>
-          <div className="ai-course-search-wrap">
+          <div className={`ai-course-search-wrap${courseSearch ? " has-query" : ""}`}>
             <Search className="ai-course-search-icon" size={16} aria-hidden="true" />
             <input
               ref={courseSearchRef}
@@ -460,7 +466,7 @@ export function AiStudyAssistant({
                 ? `ai-course-option-${pickerCourses[highlightedCourseIndex].id}`
                 : undefined}
               value={courseSearch}
-              placeholder={coursesLoading ? "Loading courses..." : coursesError ? "Courses unavailable" : "Search course (e.g. BFN203)"}
+              placeholder="Search course (e.g. BFN203)"
               disabled={loading || historyLoading || coursesLoading || Boolean(coursesError)}
               onFocus={() => {
                 setHighlightedCourseIndex(0);
@@ -541,7 +547,7 @@ export function AiStudyAssistant({
     </div>
     <section className="ai-chat-panel" aria-label="Study assistant chat">
       <div className="ai-chat-toolbar">
-        <span className="ai-chat-course-label">{selectedCourse ? `${selectedCourse.code} · ${selectedCourse.title}` : "Course chat"}</span>
+        <span className="ai-chat-course-label" aria-hidden="true" />
         <button type="button" className="ai-chat-clear" onClick={() => void clearChat()} disabled={!messages.length || loading || historyLoading} aria-label="Clear chat" title="Clear chat">
           <Trash2 size={16} aria-hidden="true" /><span>Clear chat</span>
         </button>
@@ -632,7 +638,7 @@ export function AiStudyAssistant({
               setAttachedImageName("");
             }} disabled={loading} aria-label="Remove attached image"><X size={14} aria-hidden="true" /></button>
           </div>}
-          <textarea ref={composerRef} value={input} onChange={(event) => setInput(event.target.value)} onKeyDown={handleChatKeyDown} maxLength={3000} placeholder={selectedCourse ? `Ask a question about ${selectedCourse.code}...` : "Choose a course first"} disabled={!selectedCourse || loading} rows={1} />
+          <textarea ref={composerRef} value={input} onChange={(event) => setInput(event.target.value)} onKeyDown={handleChatKeyDown} maxLength={3000} placeholder={selectedCourse ? `Ask about ${selectedCourse.code} or paste an image…` : "Choose a course first"} disabled={!selectedCourse || loading} rows={1} />
           <div className="ai-composer-actions">
             <button className="ai-chat-attach" type="button" onClick={() => fileInputRef.current?.click()} disabled={!selectedCourse || loading} aria-label="Attach image" title="Attach image"><ImagePlus size={19} aria-hidden="true" /></button>
             <button className="ai-chat-send" type="submit" disabled={!selectedCourse || loading || (!input.trim() && !imageForContext)} aria-label="Send" title="Send">
@@ -929,7 +935,6 @@ export function AiPracticePanel({
   const [attemptId, setAttemptId] = useState("");
   const [currentQuestion, setCurrentQuestion] = useState(0);
   const [answers, setAnswers] = useState<Record<number, PracticeQuestion["correctAnswer"]>>({});
-  const [checked, setChecked] = useState<Record<number, boolean>>({});
   const [submitted, setSubmitted] = useState(false);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -989,7 +994,6 @@ export function AiPracticePanel({
     setAttemptId("");
     setCurrentQuestion(0);
     setAnswers({});
-    setChecked({});
     setSubmitted(false);
     setSecondsRemaining(0);
     submissionStartedRef.current = false;
@@ -1038,6 +1042,18 @@ export function AiPracticePanel({
       setSubmitting(false);
     }
   }
+
+  function createAnotherPractice() {
+    setQuestions([]);
+    setAttemptId("");
+    setCurrentQuestion(0);
+    setAnswers({});
+    setSubmitted(false);
+    setSecondsRemaining(0);
+    setError("");
+    submissionStartedRef.current = false;
+  }
+
   useEffect(() => {
     submitRef.current = submitPractice;
   });
@@ -1057,7 +1073,8 @@ export function AiPracticePanel({
   const secondsPart = (secondsRemaining % 60).toString().padStart(2, "0");
   const formattedTime = `${minutesRemaining}:${secondsPart}`;
 
-  return <section className={practiceStyles.page}>
+  return <section className={`${practiceStyles.page} ${questions.length > 0 && !submitted ? practiceStyles.exam : ""}`}>
+    {!questions.length && !submitted && <>
     <div className="ai-practice-heading">
       <div className="eyebrow">CUSTOM PRACTICE</div>
       <h1>Build a practice set.</h1>
@@ -1214,86 +1231,103 @@ export function AiPracticePanel({
         </>
       )}
     </form>
-    {error && questions.length > 0 && <p className="ai-error" role="alert">{error}</p>}
     {remaining !== null && <small className="ai-usage-note">{remaining} AI requests remaining today</small>}
-    {questions.length > 0 && !submitted && question && <div className="ai-practice-session">
-      <div className="ai-practice-session-heading">
-        <div><strong>{selectedCourse ? `${selectedCourse.code} · ${selectedCourse.title}` : "Practice set"}</strong><small>{answeredCount} of {questions.length} answered</small></div>
-        <progress value={currentQuestion + 1} max={questions.length} aria-label={`Question ${currentQuestion + 1} of ${questions.length}`} />
-        <div className={`practice-countdown ${secondsRemaining < 60 ? "urgent" : ""}`} aria-live="off"><span aria-hidden="true">◷</span> {formattedTime}</div>
-      </div>
-      <div className="ai-practice-workspace">
-      <aside className="ai-practice-desktop-sidebar">
-        <section className="ai-practice-palette question-palette-card">
-          <strong>Questions</strong>
-          <small>{answeredCount} of {questions.length} answered</small>
-          <div className="question-dots">
-            {questions.map((item, index) => <button type="button" key={index} aria-label={`Go to question ${index + 1}${answers[index]?.trim() ? ", answered" : ""}`} aria-current={currentQuestion === index ? "step" : undefined} className={`${currentQuestion === index ? "current" : ""} ${answers[index]?.trim() ? "answered" : ""}`.trim()} onClick={() => setCurrentQuestion(index)}>{index + 1}</button>)}
-          </div>
-        </section>
-        <button className="button ai-practice-submit-button ai-practice-submit-bottom" type="button" onClick={submitPractice} disabled={submitting}>{submitting ? "Saving results…" : "Submit Practice"}</button>
-      </aside>
-      <main className="question-stage ai-practice-stage">
-        <div className="question-topline">
-          <span>QUESTION {String(currentQuestion + 1).padStart(2, "0")} <b>/ {String(questions.length).padStart(2, "0")}</b></span>
-          <span className="text-xs font-medium px-2 py-0.5 rounded bg-slate-100 text-slate-600">Generated by AI</span>
+    </>}
+    {questions.length > 0 && !submitted && question && <div className="mock-page">
+      <header className="mock-header">
+        <div className="brand"><span className="brand-mark">N</span><span>NounStudyHub</span></div>
+        <div>
+          <span className="mock-course-code">{selectedCourse?.code ?? "AI PRACTICE"}</span>
+          <strong>{selectedCourse?.title ?? "Practice set"}</strong>
         </div>
-        <div className="question-card ai-practice-question-card">
-          <span className="question-type-label">{question.questionType === "FBQ" ? "FILL IN THE BLANK" : question.questionType === "TF" ? "TRUE / FALSE" : "MULTIPLE CHOICE"}</span>
-          <span className={`ai-source-label ${question.sourceType === "pdf_material" ? "course-notes" : "general-background"}`}>
-            {question.sourceType === "pdf_material" ? "From course notes" : "General background"}
-            {question.sourcePages.length > 0 && <small> · p. {question.sourcePages.join(", ")}</small>}
-          </span>
-          <h1>{question.question}</h1>
-          {question.questionType === "FBQ" ? <label className="fbq-answer">Your answer<input type="text" autoComplete="off" value={answers[currentQuestion] ?? ""} onChange={(event) => { setAnswers((previous) => ({ ...previous, [currentQuestion]: event.target.value })); setChecked((previous) => ({ ...previous, [currentQuestion]: false })); }} placeholder="Type your answer" /></label> : <div className="answer-options">
-            {(["A", "B", "C", "D"] as const).map((letter) => (
-              question.options[letter] ? (
-              <label className={`answer-radio ${answers[currentQuestion] === letter ? "selected" : ""}`} key={letter}>
+        <div className={`mock-timer ${secondsRemaining < 60 ? "urgent" : ""}`}>
+          <Clock size={17} aria-hidden="true" />
+          <span>{formattedTime}</span>
+          <small>remaining</small>
+        </div>
+      </header>
+      <div className="mock-body">
+        <main className="question-stage ai-practice-exam-stage">
+          <div className="question-topline">
+            <span>QUESTION {String(currentQuestion + 1).padStart(2, "0")} <b>/ {String(questions.length).padStart(2, "0")}</b></span>
+            <span><Sparkles size={14} aria-hidden="true" /> Take your time</span>
+          </div>
+          {error && <p className="ai-error" role="alert">{error}</p>}
+          <div className="question-card">
+            <div className="question-card-heading">
+              <span className="question-type-label">
+                {question.questionType === "FBQ" ? "FILL IN THE BLANK" : question.questionType === "TF" ? "TRUE / FALSE" : "MULTIPLE CHOICE"}
+              </span>
+              <span className={practiceStyles.aiPracticeBadge}>Ai practice</span>
+            </div>
+            <h1>{question.question}</h1>
+            {question.questionType === "FBQ" ? (
+              <label className="fbq-answer">
+                Your answer
                 <input
-                  type="radio"
-                  name={`ai-practice-question-${currentQuestion}`}
-                  value={letter}
-                  checked={answers[currentQuestion] === letter}
-                  onChange={() => {
-                    setAnswers((previous) => ({ ...previous, [currentQuestion]: letter }));
-                    setChecked((previous) => ({ ...previous, [currentQuestion]: false }));
-                  }}
+                  type="text"
+                  autoComplete="off"
+                  value={answers[currentQuestion] ?? ""}
+                  onChange={(event) => setAnswers((previous) => ({ ...previous, [currentQuestion]: event.target.value }))}
+                  placeholder="Type your answer"
                 />
-                <span>{letter}</span>
-                <p>{question.options[letter]}</p>
               </label>
-              ) : null
-            ))}
-          </div>}
-          <div className="ai-practice-check">
-            <button
-              className="ai-quiet-button"
-              type="button"
-              disabled={!answers[currentQuestion]?.trim()}
-              aria-expanded={!!checked[currentQuestion]}
-              onClick={() => setChecked((previous) => ({ ...previous, [currentQuestion]: !previous[currentQuestion] }))}
-            >
-              {checked[currentQuestion] ? "Hide explanation" : "Check answer"}
+            ) : (
+              <div className="answer-options">
+                {(["A", "B", "C", "D"] as const).map((letter) => {
+                  const optionText = question.options[letter];
+                  if (!optionText) return null;
+                  return (
+                    <label className={`answer-radio ${answers[currentQuestion] === letter ? "selected" : ""}`} key={letter}>
+                      <input
+                        type="radio"
+                        name={`ai-practice-question-${currentQuestion}`}
+                        value={letter}
+                        checked={answers[currentQuestion] === letter}
+                        onChange={() => setAnswers((previous) => ({ ...previous, [currentQuestion]: letter }))}
+                      />
+                      <span>{letter}</span>
+                      <p>{optionText}</p>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+          <div className="question-footer">
+            <button className="button button-light" type="button" disabled={currentQuestion === 0} onClick={() => setCurrentQuestion((value) => Math.max(0, value - 1))}>
+              ← Previous
             </button>
-            {checked[currentQuestion] && <div className={`ai-practice-answer ${String(answers[currentQuestion] ?? "").trim().toLowerCase() === question.correctAnswer.trim().toLowerCase() ? "correct" : "incorrect"}`} role="status">
-              <strong>{String(answers[currentQuestion] ?? "").trim().toLowerCase() === question.correctAnswer.trim().toLowerCase() ? "Correct!" : `Not quite — the answer is ${question.questionType === "FBQ" ? question.correctAnswer : `${question.correctAnswer}. ${question.options[question.correctAnswer as keyof typeof question.options] ?? ""}`}.`}</strong>
-              <p>{question.explanation}</p>
-            </div>}
+            <button className="button mock-next-button" type="button" disabled={currentQuestion === questions.length - 1} onClick={() => setCurrentQuestion((value) => Math.min(questions.length - 1, value + 1))}>
+              Next →
+            </button>
           </div>
-        </div>
-        <div className="question-footer ai-practice-footer">
-          <button className="button button-light" type="button" disabled={currentQuestion === 0} onClick={() => setCurrentQuestion((value) => Math.max(0, value - 1))}>← Previous</button>
-          <button className="button ai-practice-next-button" type="button" disabled={currentQuestion === questions.length - 1} onClick={() => setCurrentQuestion((value) => Math.min(questions.length - 1, value + 1))}>Next →</button>
-        </div>
-        <section className="ai-practice-palette question-palette-card ai-practice-mobile-palette">
-          <strong>Questions</strong>
-          <small>{answeredCount} of {questions.length} answered</small>
-          <div className="question-dots">
-            {questions.map((item, index) => <button type="button" key={index} aria-label={`Go to question ${index + 1}${answers[index]?.trim() ? ", answered" : ""}`} aria-current={currentQuestion === index ? "step" : undefined} className={`${currentQuestion === index ? "current" : ""} ${answers[index]?.trim() ? "answered" : ""}`.trim()} onClick={() => setCurrentQuestion(index)}>{index + 1}</button>)}
-          </div>
-        </section>
-        <button className="button ai-practice-submit-button ai-practice-submit-bottom ai-practice-mobile-submit" type="button" onClick={submitPractice} disabled={submitting}>{submitting ? "Saving results…" : "Submit Practice"}</button>
-      </main>
+          <section className="question-palette-card" aria-label="Question palette">
+            <div className="question-palette-heading">
+              <strong>Questions</strong>
+              <small>{answeredCount} of {questions.length} answered</small>
+            </div>
+            <div className="question-dots">
+              {questions.map((item, index) => (
+                <button
+                  type="button"
+                  key={index}
+                  aria-label={`Go to question ${index + 1}${answers[index]?.trim() ? ", answered" : ""}`}
+                  aria-current={currentQuestion === index ? "step" : undefined}
+                  className={`${currentQuestion === index ? "current" : ""} ${answers[index]?.trim() ? "answered" : ""}`.trim()}
+                  onClick={() => setCurrentQuestion(index)}
+                >{index + 1}</button>
+              ))}
+            </div>
+            <div className="nav-legend">
+              <span><i className="answered" /> Answered</span>
+              <span><i /> Not answered</span>
+            </div>
+          </section>
+          <button className="button mock-submit-bottom" type="button" onClick={() => void submitPractice()} disabled={submitting}>
+            {submitting ? "Saving results…" : <>Submit Mock <ArrowRight size={17} aria-hidden="true" /></>}
+          </button>
+        </main>
       </div>
     </div>}
     {questions.length > 0 && submitted && <div className="ai-practice-results">
@@ -1332,7 +1366,7 @@ export function AiPracticePanel({
         })}
       </div>
       <button className="button button-secondary" type="button" onClick={onOpenReview}>Open saved attempt review <span aria-hidden="true">→</span></button>
-      <button className="button" type="button" onClick={() => { setQuestions([]); setAnswers({}); setChecked({}); setSubmitted(false); setCurrentQuestion(0); }}>Create another practice set <span aria-hidden="true">→</span></button>
+      <button className="button" type="button" onClick={createAnotherPractice}>Create another practice set <span aria-hidden="true">→</span></button>
     </div>}
   </section>;
 }

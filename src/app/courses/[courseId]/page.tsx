@@ -1,23 +1,16 @@
-"use client";
+import { redirect } from "next/navigation";
+import { getCurrentUser } from "@/lib/auth";
+import { getStudentCourseHref } from "@/lib/student-view-routing";
+import CoursePageClient from "./course-page-client";
 
-import { useParams } from "next/navigation";
-import { useRouter } from "next/navigation";
-import Link from "next/link";
-import CourseDetailsView from "../../course-details-view";
+export default async function CoursePage({
+  params,
+}: {
+  params: Promise<{ courseId: string }>;
+}) {
+  const [{ courseId }, user] = await Promise.all([params, getCurrentUser()]);
 
-export default function CoursePage() {
-  const { courseId } = useParams<{ courseId: string }>();
-  const router = useRouter();
+  if (user?.role === "student") redirect(getStudentCourseHref(courseId));
 
-  return (
-    <div className="public-course-detail">
-      <nav className="public-nav container">
-        <Link className="brand" href="/"><span className="brand-mark">N</span><span>NounStudyHub</span></Link>
-        <Link className="button button-secondary" href="/courses">All courses</Link>
-      </nav>
-      <main className="container">
-        <CourseDetailsView courseId={courseId} onStartMock={() => router.push("/")} onAskAi={() => router.push("/")} />
-      </main>
-    </div>
-  );
+  return <CoursePageClient courseId={courseId} />;
 }

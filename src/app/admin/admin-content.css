@@ -71,7 +71,6 @@
 
 .admin-question-course-list { display:flex; max-width:1100px; flex-direction:column; gap:12px; color:#132019; }
 .admin-question-list-heading { margin-bottom:2px; }
-.admin-question-eyebrow { display:block; margin-bottom:7px; color:#0f8d5d; font-size:10px; font-weight:700; letter-spacing:.12em; white-space:nowrap; }
 .admin-question-list-heading h2 { margin:0; color:#132019; font-family:var(--font-display),Georgia,serif; font-size:26px; font-weight:700; letter-spacing:-.04em; line-height:1.15; }
 .admin-question-list-heading p { margin:6px 0 0; color:#5b6b62; font-size:12px; line-height:1.5; }
 .admin-question-summary { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }

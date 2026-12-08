@@ -215,7 +215,11 @@ export default function AdminDashboardPage({ initialSection = "overview", studyM
 
     return () => { active = false; };
   }, [adminProfile.role, handleRequestError, section]);
-  const pageTitle = useMemo(() => section === "study-material-detail" ? "Study materials" : adminNav.find((item) => item.key === section)?.label || "Dashboard", [section]);
+  const pageTitle = useMemo(() => section === "study-material-detail"
+    ? "Study materials"
+    : section === "flagged-questions"
+      ? "Flagged questions"
+      : adminNav.find((item) => item.key === section)?.label || "Dashboard", [section]);
   const updateFlaggedCounts = useCallback(({ pendingCount }: FlaggedQuestionCounts) => {
     setStats((current) => current.flaggedPending === pendingCount ? current : { ...current, flaggedPending: pendingCount });
   }, []);
@@ -277,7 +281,7 @@ export default function AdminDashboardPage({ initialSection = "overview", studyM
       <div className="admin-sidebar-bottom"><button onClick={() => notify("Settings are coming soon.")}><span>⚙</span>Settings</button><button onClick={logout}><span>↗</span>Log out</button></div>
     </aside>
     <main className="admin-main">
-      <header className={`admin-header ${section === "flagged-questions" ? "flagged-admin-header" : ""}${section === "overview" ? " dashboard-admin-header" : ""}${section === "questions" ? " questions-admin-header" : ""}`}><button className="admin-menu-button" onClick={() => { setSidebarOpen(true); window.dispatchEvent(new Event("admin-sidebar-open")); }} aria-label="Open menu">☰</button>{section === "flagged-questions" ? <div className="flagged-admin-header-title"><h1>Flagged questions</h1></div> : section === "overview" ? <div className="dashboard-admin-title"><h1>Dashboard</h1></div> : section === "questions" ? <div className="questions-admin-title"><h1>Questions</h1></div> : <div><span className="admin-breadcrumb">ADMIN / {pageTitle.toUpperCase()}</span><h1>{pageTitle}</h1></div>}<div className="admin-header-actions"><NotificationCenter role="admin" onSelect={selectNotification}/><span className="admin-user-label">{adminLabel}</span><button className="admin-exit-button" aria-label="Log out" title="Log out" onClick={logout}><ExitIcon/></button></div></header>
+      <header className={`admin-header ${section === "flagged-questions" ? "flagged-admin-header" : ""}${section === "overview" ? " dashboard-admin-header" : ""}${section === "questions" ? " questions-admin-header" : ""}`}><button className="admin-menu-button" onClick={() => { setSidebarOpen(true); window.dispatchEvent(new Event("admin-sidebar-open")); }} aria-label="Open menu">☰</button>{section === "flagged-questions" ? <div className="flagged-admin-header-title"><span className="admin-breadcrumb">ADMIN / {pageTitle.toUpperCase()}</span><h1>{pageTitle}</h1></div> : section === "overview" ? <div className="dashboard-admin-title"><span className="admin-breadcrumb">ADMIN / {pageTitle.toUpperCase()}</span><h1>{pageTitle}</h1></div> : section === "questions" ? <div className="questions-admin-title"><span className="admin-breadcrumb">ADMIN / {pageTitle.toUpperCase()}</span><h1>{pageTitle}</h1></div> : <div><span className="admin-breadcrumb">ADMIN / {pageTitle.toUpperCase()}</span><h1>{pageTitle}</h1></div>}<div className="admin-header-actions"><NotificationCenter role="admin" onSelect={selectNotification}/><span className="admin-user-label">{adminLabel}</span><button className="admin-exit-button" aria-label="Log out" title="Log out" onClick={logout}><ExitIcon/></button></div></header>
       {toast && <div className={`admin-toast ${toast.type === "error" ? "admin-toast-error" : ""}`} role={toast.type === "error" ? "alert" : "status"}><span aria-hidden="true">{toast.type === "error" ? "!" : "✓"}</span> {toast.message}</div>}
       <div className="admin-content">
         {section === "overview" && <Overview

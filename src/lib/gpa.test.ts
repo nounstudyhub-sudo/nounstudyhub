@@ -34,3 +34,20 @@ test("rejects duplicate courses, out-of-range scores, and empty semesters", () =
   assert.throws(() => normalizeGpaCourses([{ ...course, score: "101" }]), GpaInputError);
   assert.throws(() => normalizeGpaCourses([]), GpaInputError);
 });
+
+test("accepts a free-form course title as its own course code", () => {
+  const title = "Introduction to a course not in the catalog";
+  assert.deepEqual(normalizeGpaCourses([{
+    course_code: title.toUpperCase(),
+    course_title: title,
+    credit_unit: "3",
+    score: "72",
+  }]), [{
+    course_code: title.toUpperCase(),
+    course_title: title,
+    credit_unit: 3,
+    score: 72,
+    grade: "A",
+    grade_point: 5,
+  }]);
+});

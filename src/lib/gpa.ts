@@ -41,8 +41,8 @@ export function normalizeGpaCourses(value: unknown): GpaCourse[] {
     const code = typeof course.course_code === "string" ? course.course_code.trim().toUpperCase() : "";
     const title = typeof course.course_title === "string" ? course.course_title.trim() : "";
     const creditUnit = Number(course.credit_unit);
-    if (!code || code.length > 20 || !title || title.length > 160) {
-      throw new GpaInputError("Select a valid course.");
+    if (!code || code.length > 160 || !title || title.length > 160) {
+      throw new GpaInputError("Enter a course name or code (160 characters or fewer).");
     }
     if (seenCodes.has(code)) throw new GpaInputError("A course can only be added once per semester.");
     seenCodes.add(code);

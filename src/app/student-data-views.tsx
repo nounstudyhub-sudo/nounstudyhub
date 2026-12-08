@@ -568,15 +568,18 @@ export function NotificationCenter({ onSelect, role }: {
   const [confirmClear, setConfirmClear] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const notificationsEndpoint = role === "admin" ? "/api/admin/notifications" : "/api/notifications";
+  const markReadEndpoint = `${notificationsEndpoint}/mark-read`;
+  const markAllReadEndpoint = `${notificationsEndpoint}/mark-all-read`;
 
   const refresh = useCallback(async () => {
-    const response = await fetch("/api/notifications", { credentials: "include", cache: "no-store" });
+    const response = await fetch(notificationsEndpoint, { credentials: "include", cache: "no-store" });
     const data = await response.json() as { notifications?: NotificationItem[]; unreadCount?: number; error?: string };
     if (!response.ok) throw new Error(data.error || "Could not refresh notifications.");
     setNotifications(data.notifications ?? []);
     setUnreadCount(Number(data.unreadCount) || 0);
     setError("");
-  }, []);
+  }, [notificationsEndpoint]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -650,7 +653,7 @@ export function NotificationCenter({ onSelect, role }: {
     setBusy(true);
     setError("");
     try {
-      const response = await fetch("/api/notifications/mark-all-read", {
+      const response = await fetch(markAllReadEndpoint, {
         method: "POST",
         credentials: "include",
       });
@@ -670,7 +673,7 @@ export function NotificationCenter({ onSelect, role }: {
     setBusy(true);
     setError("");
     try {
-      const response = await fetch("/api/notifications", { method: "DELETE", credentials: "include" });
+      const response = await fetch(notificationsEndpoint, { method: "DELETE", credentials: "include" });
       const data = await response.json() as { error?: string };
       if (!response.ok) throw new Error(data.error || "Could not clear notifications.");
       setNotifications([]);
@@ -692,7 +695,7 @@ export function NotificationCenter({ onSelect, role }: {
         : item));
       setUnreadCount((count) => Math.max(0, count - 1));
       try {
-        const response = await fetch("/api/notifications/mark-read", {
+        const response = await fetch(markReadEndpoint, {
           method: "POST",
           credentials: "include",
           headers: { "Content-Type": "application/json" },

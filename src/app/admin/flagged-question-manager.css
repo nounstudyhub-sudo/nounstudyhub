@@ -88,9 +88,8 @@
 
 .flagged-admin-header { gap:10px; }
 .flagged-admin-header-title { min-width:0; flex:1 1 auto; }
-.flagged-admin-header-title h1 { overflow:hidden; margin:0; font-size:15px; line-height:1.2; text-overflow:ellipsis; white-space:nowrap; }
+.flagged-admin-header-title h1 { overflow:hidden; margin:4px 0 0; font-size:15px; line-height:1.2; text-overflow:ellipsis; white-space:nowrap; }
 .flagged-page-intro { display:grid; gap:6px; margin-bottom:22px; }
-.flagged-page-intro > span { color:#0f8d5d; font-size:10px; font-weight:700; letter-spacing:.14em; white-space:nowrap; }
 .flagged-page-intro h2 { margin:2px 0 0; color:#26382d; font-family:var(--font-display), Georgia, serif; font-size:29px; letter-spacing:-.04em; }
 .flagged-page-intro p { margin:0; color:#78877e; font-size:12px; line-height:1.5; }
 .flagged-controls { display:grid; gap:12px; margin-bottom:18px; }

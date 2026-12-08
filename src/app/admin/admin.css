@@ -85,7 +85,7 @@
 .admin-header.dashboard-admin-header { gap:10px; }
 .admin-header.dashboard-admin-header :where(button):focus-visible { outline:2px solid #0f8d5d; outline-offset:2px; }
 .dashboard-admin-title { min-width:0; flex:1 1 auto; }
-.admin-header.dashboard-admin-header .dashboard-admin-title h1 { overflow:hidden; margin:0; color:#132019; font-size:17px; line-height:1.2; text-overflow:ellipsis; white-space:nowrap; }
+.admin-header.dashboard-admin-header .dashboard-admin-title h1 { overflow:hidden; margin:4px 0 0; color:#132019; font-size:17px; line-height:1.2; text-overflow:ellipsis; white-space:nowrap; }
 .admin-header.dashboard-admin-header .admin-user-label { display:block; max-width:clamp(54px, 12vw, 130px); color:#5b6b62; font-size:11px; }
 .admin-overview-page { display:flex; min-width:0; flex-direction:column; gap:14px; color:#132019; }
 .admin-overview-page .admin-welcome { align-items:flex-start; gap:14px; margin:0; }
@@ -205,7 +205,7 @@
 .admin-header.questions-admin-header { gap:10px; }
 .admin-header.questions-admin-header :where(button):focus-visible { outline:2px solid #0f8d5d; outline-offset:2px; }
 .questions-admin-title { min-width:0; flex:1 1 auto; }
-.admin-header.questions-admin-header .questions-admin-title h1 { overflow:hidden; margin:0; color:#132019; font-size:17px; line-height:1.2; text-overflow:ellipsis; white-space:nowrap; }
+.admin-header.questions-admin-header .questions-admin-title h1 { overflow:hidden; margin:4px 0 0; color:#132019; font-size:17px; line-height:1.2; text-overflow:ellipsis; white-space:nowrap; }
 .admin-header.questions-admin-header .admin-user-label { display:block; max-width:clamp(54px, 12vw, 130px); color:#5b6b62; font-size:11px; }
 @media (max-width:850px) {
   .admin-header.questions-admin-header .admin-user-label { display:block; }

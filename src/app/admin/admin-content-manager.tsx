@@ -462,7 +462,6 @@ function QuestionCourseList({ courses, loading, error, search, onSearchChange, o
 
   return <section className="admin-question-course-list" aria-busy={loading}>
     <header className="admin-question-list-heading">
-      <span className="admin-question-eyebrow">ADMIN / QUESTIONS</span>
       <h2>Questions</h2>
       <p>Choose a course to manage its past-question years.</p>
     </header>

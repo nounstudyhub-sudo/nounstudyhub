@@ -964,12 +964,14 @@ export default function HomePage({
   initialUser,
   initialView,
   initialCourseQuery = "",
+  initialCourseCode = "",
 }: {
   initialAuthMode?: "login" | "signup";
   redirectAfterAuth?: string;
   initialUser?: User | null;
   initialView?: AppView;
   initialCourseQuery?: string;
+  initialCourseCode?: string;
 } = {}) {
   const currentPathname = usePathname();
   const [assistantCourseId, setAssistantCourseId] = useState("");
@@ -1036,10 +1038,21 @@ export default function HomePage({
         const loadedCourses = Array.isArray(data.courses) ? data.courses : [];
         setCourses(loadedCourses);
         setFavorites((current) => current.length ? current : loadedCourses.filter((course) => course.favorite));
+        if (initialCourseCode) {
+          const course = loadedCourses.find((item) =>
+            item.code.toLowerCase() === initialCourseCode.toLowerCase() || item.id === initialCourseCode,
+          );
+          if (course) {
+            setSelectedCourse(course);
+            setView("course");
+          } else {
+            setAppError(`Could not find course "${initialCourseCode}".`);
+          }
+        }
       })
       .catch((error: Error) => setCoursesError(error.message))
       .finally(() => setCoursesLoading(false));
-  }, []);
+  }, [initialCourseCode]);
   useEffect(() => {
     if (!user) return;
     requestJson<{ courses: Course[] }>("/api/courses")

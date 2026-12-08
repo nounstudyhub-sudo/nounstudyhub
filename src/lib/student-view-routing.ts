@@ -29,6 +29,10 @@ export function getStudentViewHref(view: string): string | null {
   return null;
 }
 
+export function getStudentCourseHref(courseIdentifier: string): string {
+  return `/courses/all?course=${encodeURIComponent(courseIdentifier)}`;
+}
+
 export function getStudentViewFromLocation(
   pathname: string,
   queryView: string | null,

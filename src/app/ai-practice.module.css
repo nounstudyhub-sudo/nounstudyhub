@@ -4,6 +4,34 @@
   padding: 20px 0 52px;
   color: #132019;
 }
+.exam {
+  width: auto;
+  max-width: none;
+  height: 100dvh;
+  margin: 0;
+  padding: 0;
+}
+.aiPracticeBadge {
+  display: inline-flex;
+  min-height: 34px;
+  flex: 0 0 auto;
+  align-items: center;
+  padding: 0 10px;
+  border: 1px solid #dfe9e1;
+  border-radius: 8px;
+  background: #f9fafb;
+  color: #59665e;
+  font-size: 11px;
+  font-weight: 600;
+  user-select: none;
+}
+.exam :global(.ai-practice-exam-stage .question-footer) {
+  margin: 24px auto 0;
+  padding-top: 0;
+}
+.exam :global(.ai-practice-exam-stage > .mock-submit-bottom) {
+  margin-top: auto;
+}
 .page :global(.ai-practice-heading), .page :global(.ai-practice-notice), .page :global(.ai-practice-form-redesigned) { width: 100%; max-width: 640px; margin-right: auto; margin-left: auto; }
 
 .page :global(.ai-practice-heading) { margin-bottom: 15px; }

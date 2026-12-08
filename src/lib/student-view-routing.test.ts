@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   getDashboardQueryView,
+  getStudentCourseHref,
   getStudentViewFromLocation,
   getStudentViewHref,
 } from "./student-view-routing";
@@ -22,4 +23,9 @@ test("route-backed sections restore from their own paths", () => {
   assert.equal(getStudentViewFromLocation("/gpa-calculator", null), "gpa-calculator");
   assert.equal(getStudentViewFromLocation("/courses/all", null), "courses");
   assert.equal(getStudentViewFromLocation("/dashboard/leaderboard", null), "leaderboard");
+});
+
+test("course detail URLs stay inside the authenticated Study Space route", () => {
+  assert.equal(getStudentCourseHref("BFN203_262"), "/courses/all?course=BFN203_262");
+  assert.equal(getStudentCourseHref("BFN 203"), "/courses/all?course=BFN%20203");
 });

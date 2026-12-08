@@ -118,24 +118,19 @@ export default function GpaCalculator({ courses }: { courses: CourseOption[] }) 
   const chartSemesters = semesters.slice(0, 3).reverse();
 
   const evaluatedDrafts = useMemo(() => drafts.map((draft) => {
-    const hasInput = Boolean(draft.courseCode || draft.creditUnit || draft.score.trim());
-    const selectedCourse = courses.find((course) => course.code === draft.courseCode);
-    const duplicate = Boolean(draft.courseCode && drafts.some(
-      (other) => other.key !== draft.key && other.courseCode === draft.courseCode,
+    const courseCode = draft.courseCode.trim();
+    const courseTitle = draft.courseTitle.trim();
+    const duplicate = Boolean(courseCode && drafts.some(
+      (other) => other.key !== draft.key && other.courseCode.trim().toUpperCase() === courseCode.toUpperCase(),
     ));
     const grade = draft.score.trim() ? gradeForScore(draft.score) : null;
     const validCredit = /^[1-6]$/.test(draft.creditUnit);
-    const valid = Boolean(draft.courseCode && draft.courseTitle && validCredit && grade && !duplicate);
-    const messages = [];
-    if (hasInput || draft.courseCode) {
-      if (!draft.courseCode) messages.push("Choose a course.");
-      if (duplicate) messages.push("A course can only be added once per semester.");
-      if (draft.courseCode && !validCredit) messages.push("Choose a credit unit from 1 to 6.");
-      if (draft.courseCode && !draft.score.trim()) messages.push("Enter a score from 0 to 100.");
-      else if (draft.score.trim() && !grade) messages.push("Scores must be from 0 to 100.");
-    }
-    return { draft, grade, valid, messages, selectedCourse };
-  }), [courses, drafts]);
+    const valid = Boolean(courseCode && courseTitle && courseCode.length <= 160 && courseTitle.length <= 160 && validCredit && grade && !duplicate);
+    const messages: string[] = [];
+    if (duplicate) messages.push("A course can only be added once per semester.");
+    if (draft.score.trim() && !grade) messages.push("Scores must be from 0 to 100.");
+    return { draft, grade, valid, messages };
+  }), [drafts]);
 
   const validCourses = useMemo(() => evaluatedDrafts
     .filter((entry) => entry.valid && entry.grade)
@@ -147,9 +142,8 @@ export default function GpaCalculator({ courses }: { courses: CourseOption[] }) 
       grade: grade!.grade,
       grade_point: grade!.gradePoint,
     } satisfies GpaCourse)), [evaluatedDrafts]);
-  const invalidEnteredRows = evaluatedDrafts.some((entry) => entry.messages.length > 0);
   const draftTotals = calculateGpaTotals(validCourses);
-  const canSave = validCourses.length > 0 && !invalidEnteredRows && semesterOptions.includes(semesterName) && !saving && !loading;
+  const canSave = validCourses.length > 0 && semesterOptions.includes(semesterName) && !saving && !loading;
   const comparisonSemesters = editingId ? semesters.filter((semester) => semester.id !== editingId) : semesters;
   const comparisonTotals = comparisonSemesters.reduce((sum, semester) => ({
     credits: sum.credits + semester.total_credits,
@@ -319,7 +313,7 @@ export default function GpaCalculator({ courses }: { courses: CourseOption[] }) 
         <div className={styles.courseRows}>
           {drafts.map((draft) => {
             const evaluated = evaluatedDrafts.find((entry) => entry.draft.key === draft.key);
-            const selectedCourse = courses.find((course) => course.code === draft.courseCode);
+            const selectedCourse = courses.find((course) => course.code === draft.courseCode && course.title === draft.courseTitle);
             const filteredCourses = courses.filter((course) => {
               const isTaken = drafts.some((other) => other.key !== draft.key && other.courseCode === course.code);
               const search = pickerSearch.trim().toLowerCase();
@@ -341,21 +335,27 @@ export default function GpaCalculator({ courses }: { courses: CourseOption[] }) 
                     <input
                       id={inputId}
                       className={styles.textInput}
+                      maxLength={160}
                       role="combobox"
                       aria-expanded={openPickerId === draft.key}
                       aria-controls={`${inputId}-options`}
                       aria-autocomplete="list"
                       autoComplete="off"
-                      placeholder="Search course code or title"
+                      placeholder="Enter course code or title"
                       value={openPickerId === draft.key
                         ? pickerSearch
-                        : selectedCourse ? `${selectedCourse.code} · ${selectedCourse.title}` : draft.courseTitle ? `${draft.courseCode} · ${draft.courseTitle}` : ""}
-                      onFocus={() => { setOpenPickerId(draft.key); setPickerSearch(""); }}
+                        : selectedCourse ? `${selectedCourse.code} · ${selectedCourse.title}` : draft.courseTitle
+                          ? draft.courseCode.toUpperCase() === draft.courseTitle.toUpperCase()
+                            ? draft.courseTitle
+                            : `${draft.courseCode} · ${draft.courseTitle}`
+                          : ""}
+                      onFocus={() => { setOpenPickerId(draft.key); setPickerSearch(selectedCourse ? "" : draft.courseTitle); }}
                       onKeyDown={(event) => { if (event.key === "Escape") setOpenPickerId(null); }}
                       onChange={(event) => {
-                        setPickerSearch(event.target.value);
+                        const value = event.target.value.trimStart();
+                        setPickerSearch(value);
                         setOpenPickerId(draft.key);
-                        updateDraft(draft.key, { courseCode: "", courseTitle: "" });
+                        updateDraft(draft.key, { courseCode: value.trim().toUpperCase(), courseTitle: value.trim() });
                       }}
                     />
                     {openPickerId === draft.key && (
@@ -424,9 +424,6 @@ export default function GpaCalculator({ courses }: { courses: CourseOption[] }) 
             );
           })}
         </div>
-        {!validCourses.length && !invalidEnteredRows && <p className={styles.rowError}>No valid courses yet. Complete one course to enable saving.</p>}
-        {!semesterOptions.includes(semesterName) && <p className={styles.rowError}>Select a semester.</p>}
-
         <button className={styles.addCourse} type="button" onClick={addCourse}><Plus size={17} aria-hidden="true" /> Add course</button>
       </section>
 

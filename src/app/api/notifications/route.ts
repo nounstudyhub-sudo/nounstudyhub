@@ -1,21 +1,17 @@
-import { cookies } from "next/headers";
 import { connectToDatabase } from "@/db";
-import {
-  Notification,
-  NotificationReadReceipt,
-  NotificationReadWatermark,
-  idString,
-  objectIdOrNull,
-} from "@/db/models";
+import { Notification, idString, objectIdOrNull } from "@/db/models";
 import { requireUser } from "@/lib/auth";
-import { ADMIN_SESSION_COOKIE, verifyAdminSessionToken } from "@/lib/admin-session";
 
-type Recipient = { role: "admin" } | { role: "student"; userId: NonNullable<ReturnType<typeof objectIdOrNull>> };
+const ADMIN_ONLY_NOTIFICATION_TYPES = [
+  "user_joined",
+  "mock_submitted",
+  "question_flagged",
+  "course_requested",
+];
+
+type StudentMongoId = NonNullable<ReturnType<typeof objectIdOrNull>>;
 type NotificationDocument = {
   _id: unknown;
-  recipientType?: string;
-  recipientId?: unknown;
-  userId?: unknown;
   type: string;
   title?: string | null;
   message: string;
@@ -27,130 +23,19 @@ type NotificationDocument = {
   createdAt: Date;
 };
 
-async function getRecipient(): Promise<Recipient> {
-  const cookieStore = await cookies();
-  const isAdminSession = await verifyAdminSessionToken(
-    cookieStore.get(ADMIN_SESSION_COOKIE)?.value,
-    process.env.ADMIN_SESSION_SECRET?.trim(),
-  );
-  if (isAdminSession) return { role: "admin" };
-
-  const user = await requireUser();
-  const userId = objectIdOrNull(user._id);
-  if (!userId) throw new Error("UNAUTHORIZED");
-  return { role: "student", userId };
-}
-
-function isLegacy(document: NotificationDocument) {
-  return !document.recipientType;
-}
-
-function isBroadcast(document: NotificationDocument) {
-  return document.recipientType === "student"
-    ? !document.recipientId
-    : isLegacy(document) && !document.userId && document.type === "broadcast";
-}
-
-function recipientFilter(recipient: Recipient) {
-  if (recipient.role === "admin") {
-    return {
-      $or: [
-        { recipientType: "admin", recipientId: null },
-        { recipientType: { $exists: false }, userId: null, type: { $in: ["admin", "QUESTION_FLAGGED"] } },
-      ],
-    };
-  }
-
+function studentRecipientFilter(studentMongoId: StudentMongoId) {
   return {
-    $or: [
-      { recipientType: "student", recipientId: recipient.userId },
-      {
-        recipientType: "student",
-        recipientId: null,
-        "meta.excludedRecipientIds": { $ne: recipient.userId },
-      },
-      {
-        recipientType: { $exists: false },
-        userId: recipient.userId,
-        type: { $in: ["student", "flag_resolved"] },
-      },
-      { recipientType: { $exists: false }, userId: null, type: "broadcast" },
-    ],
+    recipientType: "student",
+    recipientId: studentMongoId,
+    type: { $nin: ADMIN_ONLY_NOTIFICATION_TYPES },
   };
-}
-
-function directFilter(recipient: Recipient) {
-  return recipient.role === "admin"
-    ? {
-      $or: [
-        { recipientType: "admin", recipientId: null },
-        { recipientType: { $exists: false }, userId: null, type: { $in: ["admin", "QUESTION_FLAGGED"] } },
-      ],
-    }
-    : {
-      $or: [
-        { recipientType: "student", recipientId: recipient.userId },
-        {
-          recipientType: { $exists: false },
-          userId: recipient.userId,
-          type: { $in: ["student", "flag_resolved"] },
-        },
-      ],
-    };
-}
-
-function directUnreadFilter(recipient: Recipient) {
-    return recipient.role === "admin"
-      ? {
-        $or: [
-          { recipientType: "admin", recipientId: null, isRead: false },
-          {
-            recipientType: { $exists: false },
-            userId: null,
-            type: { $in: ["admin", "QUESTION_FLAGGED"] },
-            readAt: null,
-            read: { $ne: true },
-          },
-        ],
-      }
-      : {
-        $or: [
-          { recipientType: "student", recipientId: recipient.userId, isRead: false },
-          {
-            recipientType: { $exists: false },
-            userId: recipient.userId,
-            type: { $in: ["student", "flag_resolved"] },
-            readAt: null,
-            read: { $ne: true },
-          },
-        ],
-      };
-}
-
-function eventType(document: NotificationDocument): string {
-  if (!isLegacy(document)) return document.type;
-  const message = document.message.toLowerCase();
-  if (document.type === "QUESTION_FLAGGED") return "question_flagged";
-  if (document.type === "flag_resolved") return "flag_reviewed";
-  if (document.type === "broadcast") return "course_added";
-  if (document.type === "admin") {
-    if (message.includes("requested")) return "course_requested";
-    if (message.includes("completed")) return "mock_submitted";
-    if (message.includes("registered")) return "user_joined";
-  }
-  if (document.type === "student") {
-    if (message.includes("approved")) return "request_approved";
-    if (message.includes("declined")) return "request_declined";
-    if (message.includes("added")) return "course_added";
-  }
-  return document.type;
 }
 
 function toResponse(document: NotificationDocument, readOverride?: boolean) {
   const isRead = readOverride ?? Boolean(document.isRead || document.read || document.readAt);
   return {
     id: idString(document._id),
-    type: eventType(document),
+    type: document.type,
     title: document.title ?? null,
     message: document.message,
     link: document.link ?? null,
@@ -162,156 +47,52 @@ function toResponse(document: NotificationDocument, readOverride?: boolean) {
   };
 }
 
-async function getUnreadCount(recipient: Recipient) {
-  const directUnread = await Notification.countDocuments({
-    ...directUnreadFilter(recipient),
-  });
-  if (recipient.role === "admin") return directUnread;
-
-  const watermark = await NotificationReadWatermark.findOne({ userId: recipient.userId }).select("readThrough clearedThrough").lean();
-  const readThrough = watermark?.readThrough ?? new Date(0);
-  const clearedThrough = watermark?.clearedThrough ?? new Date(0);
-  const broadcastVisibleAfter = readThrough > clearedThrough ? readThrough : clearedThrough;
-  const broadcasts = await Notification.find({
-    $or: [
-      {
-        recipientType: "student",
-        recipientId: null,
-        isRead: false,
-        createdAt: { $gt: broadcastVisibleAfter },
-        "meta.excludedRecipientIds": { $ne: recipient.userId },
-      },
-      {
-        recipientType: { $exists: false },
-        userId: null,
-        type: "broadcast",
-        readAt: null,
-        read: { $ne: true },
-        createdAt: { $gt: broadcastVisibleAfter },
-      },
-    ],
-  }).select("_id").lean();
-  if (!broadcasts.length) return directUnread;
-
-  const notificationIds = broadcasts.map((notification) => notification._id);
-  const receipts = await NotificationReadReceipt.find({
-    userId: recipient.userId,
-    notificationId: { $in: notificationIds },
-  }).select("notificationId").lean();
-  return directUnread + broadcasts.length - new Set(receipts.map((receipt) => idString(receipt.notificationId))).size;
+function unreadFilter(studentMongoId: StudentMongoId) {
+  return {
+    ...studentRecipientFilter(studentMongoId),
+    isRead: { $ne: true },
+    read: { $ne: true },
+    readAt: null,
+  };
 }
 
-async function loadNotifications(recipient: Recipient) {
-  const watermark = recipient.role === "student"
-    ? await NotificationReadWatermark.findOne({ userId: recipient.userId }).select("readThrough clearedThrough").lean()
-    : null;
-  const readThrough = watermark?.readThrough ?? new Date(0);
-  const clearedThrough = watermark?.clearedThrough ?? new Date(0);
-  const broadcastVisibleAfter = clearedThrough;
-  const filter = recipient.role === "student"
-    ? {
-      $or: [
-        { recipientType: "student", recipientId: recipient.userId },
-        {
-          recipientType: "student",
-          recipientId: null,
-          "meta.excludedRecipientIds": { $ne: recipient.userId },
-          createdAt: { $gt: broadcastVisibleAfter },
-        },
-        {
-          recipientType: { $exists: false },
-          userId: recipient.userId,
-          type: { $in: ["student", "flag_resolved"] },
-        },
-        { recipientType: { $exists: false }, userId: null, type: "broadcast", createdAt: { $gt: broadcastVisibleAfter } },
-      ],
-    }
-    : recipientFilter(recipient);
-  const rows = await Notification.find(filter)
+async function unreadCount(studentMongoId: StudentMongoId) {
+  return Notification.countDocuments(unreadFilter(studentMongoId));
+}
+
+async function loadNotifications(studentMongoId: StudentMongoId) {
+  const rows = await Notification.find(studentRecipientFilter(studentMongoId))
     .sort({ createdAt: -1 })
     .limit(50)
     .lean() as unknown as NotificationDocument[];
+  return rows.map((row) => toResponse(row));
+}
 
-  if (recipient.role === "admin") return rows.map((row) => toResponse(row));
-
-  const broadcasts = rows.filter(isBroadcast);
-  const receipts = broadcasts.length
-    ? await NotificationReadReceipt.find({
-      userId: recipient.userId,
-      notificationId: { $in: broadcasts.map((notification) => notification._id) },
-    }).select("notificationId").lean()
-    : [];
-  const receiptIds = new Set(receipts.map((receipt) => idString(receipt.notificationId)));
-
-  return rows.map((row) => {
-    if (!isBroadcast(row)) return toResponse(row);
-    const isRead = Boolean(
-      row.isRead
-      || row.read
-      || row.readAt
-      || (row.createdAt <= readThrough)
-      || receiptIds.has(idString(row._id)),
-    );
-    return toResponse(row, isRead);
+async function markAllRead(studentMongoId: StudentMongoId) {
+  await Notification.updateMany(unreadFilter(studentMongoId), {
+    $set: { isRead: true, read: true, readAt: new Date() },
   });
+  return { unreadCount: await unreadCount(studentMongoId) };
 }
 
-async function markAllRead(recipient: Recipient) {
-  const now = new Date();
-  await Notification.updateMany(directUnreadFilter(recipient), {
-    $set: { isRead: true, read: true, readAt: now },
-  });
-  if (recipient.role === "student") {
-    await NotificationReadWatermark.updateOne(
-      { userId: recipient.userId },
-      { $max: { readThrough: now }, $setOnInsert: { userId: recipient.userId } },
-      { upsert: true },
-    );
-  }
-  return { unreadCount: await getUnreadCount(recipient) };
-}
-
-async function clearAll(recipient: Recipient) {
-  const result = await Notification.deleteMany(directFilter(recipient));
-  if (recipient.role === "student") {
-    const now = new Date();
-    await NotificationReadWatermark.updateOne(
-      { userId: recipient.userId },
-      { $max: { readThrough: now, clearedThrough: now }, $setOnInsert: { userId: recipient.userId } },
-      { upsert: true },
-    );
-    await NotificationReadReceipt.deleteMany({ userId: recipient.userId });
-  }
-  return { deletedCount: result.deletedCount ?? 0, unreadCount: 0 };
-}
-
-async function markOneRead(recipient: Recipient, rawId: unknown) {
+async function markOneRead(studentMongoId: StudentMongoId, rawId: unknown) {
   const notificationId = objectIdOrNull(rawId);
   if (!notificationId) return Response.json({ error: "Notification not found." }, { status: 404 });
 
-  const notification = await Notification.findOne({
+  const filter = {
     _id: notificationId,
-    ...recipientFilter(recipient),
-  }).lean() as unknown as NotificationDocument | null;
+    ...studentRecipientFilter(studentMongoId),
+  };
+  const notification = await Notification.findOne(filter).lean() as unknown as NotificationDocument | null;
   if (!notification) return Response.json({ error: "Notification not found." }, { status: 404 });
 
-  const now = new Date();
-  if (recipient.role === "student" && isBroadcast(notification)) {
-    await NotificationReadReceipt.updateOne(
-      { userId: recipient.userId, notificationId },
-      { $setOnInsert: { userId: recipient.userId, notificationId, createdAt: now } },
-      { upsert: true },
-    );
-  } else {
-    await Notification.updateOne(
-      { _id: notificationId, ...directFilter(recipient) },
-      { $set: { isRead: true, read: true, readAt: now } },
-    );
-  }
+  await Notification.updateOne(filter, {
+    $set: { isRead: true, read: true, readAt: new Date() },
+  });
 
   return Response.json({
     notification: toResponse(notification, true),
-    unreadCount: await getUnreadCount(recipient),
+    unreadCount: await unreadCount(studentMongoId),
   }, { headers: { "Cache-Control": "no-store" } });
 }
 
@@ -322,11 +103,14 @@ function authErrorResponse(error: unknown) {
   return null;
 }
 
-async function runAuthenticated<T>(work: (recipient: Recipient) => Promise<T>) {
+async function runAuthenticated<T>(work: (studentMongoId: StudentMongoId) => Promise<T>) {
   try {
-    const recipient = await getRecipient();
+    const user = await requireUser();
+    if (String(user.role).toLowerCase() !== "student") throw new Error("UNAUTHORIZED");
+    const studentMongoId = objectIdOrNull(user._id);
+    if (!studentMongoId) throw new Error("UNAUTHORIZED");
     await connectToDatabase();
-    return await work(recipient);
+    return await work(studentMongoId);
   } catch (error) {
     const response = authErrorResponse(error);
     if (response) return response;
@@ -336,35 +120,36 @@ async function runAuthenticated<T>(work: (recipient: Recipient) => Promise<T>) {
 }
 
 export async function GET() {
-  return runAuthenticated(async (recipient) => {
-    const [notifications, unreadCount] = await Promise.all([
-      loadNotifications(recipient),
-      getUnreadCount(recipient),
+  return runAuthenticated(async (studentMongoId) => {
+    const [notifications, count] = await Promise.all([
+      loadNotifications(studentMongoId),
+      unreadCount(studentMongoId),
     ]);
-    return Response.json({ notifications, unreadCount }, { headers: { "Cache-Control": "no-store" } });
+    return Response.json({ notifications, unreadCount: count }, { headers: { "Cache-Control": "no-store" } });
   });
 }
 
 export async function POST(request: Request) {
-  return runAuthenticated(async (recipient) => {
+  return runAuthenticated(async (studentMongoId) => {
     const body = await request.json().catch(() => null) as { action?: unknown; id?: unknown } | null;
     if (body?.action === "mark_all_read") {
-      return Response.json(await markAllRead(recipient), { headers: { "Cache-Control": "no-store" } });
+      return Response.json(await markAllRead(studentMongoId), { headers: { "Cache-Control": "no-store" } });
     }
-    if (body?.id) return markOneRead(recipient, body.id);
+    if (body?.id) return markOneRead(studentMongoId, body.id);
     return Response.json({ error: "Choose a notification action." }, { status: 400 });
   });
 }
 
 export async function PATCH(request: Request) {
-  return runAuthenticated(async (recipient) => {
+  return runAuthenticated(async (studentMongoId) => {
     const body = await request.json().catch(() => null) as { id?: unknown } | null;
-    return markOneRead(recipient, body?.id);
+    return markOneRead(studentMongoId, body?.id);
   });
 }
 
 export async function DELETE() {
-  return runAuthenticated(async (recipient) =>
-    Response.json(await clearAll(recipient), { headers: { "Cache-Control": "no-store" } }),
-  );
+  return runAuthenticated(async (studentMongoId) => {
+    const result = await Notification.deleteMany(studentRecipientFilter(studentMongoId));
+    return Response.json({ deletedCount: result.deletedCount ?? 0, unreadCount: 0 }, { headers: { "Cache-Control": "no-store" } });
+  });
 }
