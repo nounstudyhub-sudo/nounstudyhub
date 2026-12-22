@@ -43,7 +43,7 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
     const contextText = contextChunks
       .map((chunk) => `[${chunk.kind === "summary" ? "Summary PDF" : "Course material PDF"}, page ${chunk.pageStart}${chunk.pageEnd === chunk.pageStart ? "" : `-${chunk.pageEnd}`}]\n${chunk.text}`)
       .join("\n\n")
-      .slice(0, 30000);
+      .slice(0, 11_000);
     const now = new Date();
     await AiSummaryJob.findOneAndUpdate(
       { courseId },
@@ -52,6 +52,7 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
     );
     const count = 20;
     const result = await generateAIResponse({
+      failureContext: { source: "admin", feature: "summary_question_generation", courseCode: course.code },
       jsonMode: true,
       maxOutputTokens: 7000,
       validateJson: (value) => isAiSummaryResponse(value, count, validPages),

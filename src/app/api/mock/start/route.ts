@@ -118,9 +118,11 @@ export async function POST(request: Request) {
     }).select("questionId").lean();
     const session = await mongoose.startSession();
     let attemptId = "";
+    let attemptEndsAt: string | null = null;
     try {
       await session.withTransaction(async () => {
         const [attempt] = await MockAttempt.create([{ userId: user.id, courseId: course._id, totalQuestions: count, timeLimit: minutes }], { session });
+        attemptEndsAt = new Date(attempt.startedAt.getTime() + minutes * 60_000).toISOString();
         await MockAnswer.insertMany(selected.map(({ source, prepared }, index) => ({
           attemptId: attempt._id,
           questionId: source._id,
@@ -142,6 +144,7 @@ export async function POST(request: Request) {
       }).select("_id year").lean()).map((row) => [String(row._id), row.year]));
     return Response.json({
       attemptId,
+      endsAt: attemptEndsAt,
       course: withId(course),
       questions: selected.map(({ source, prepared }, index) => ({
         id: prepared.id,

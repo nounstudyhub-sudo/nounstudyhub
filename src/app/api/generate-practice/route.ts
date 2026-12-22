@@ -1,4 +1,4 @@
-import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { getDocument } from "@/lib/pdfjs";
 import { connectToDatabase } from "@/db";
 import { Course, Module, Summary } from "@/db/models";
 import { requireUser } from "@/lib/auth";

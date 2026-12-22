@@ -639,6 +639,13 @@ header.admin-header .admin-exit-button:hover { border-color:#e5c3bf; background:
 	.admin-header-actions { gap:8px; }
 	.admin-header .admin-header-actions .admin-user-label { display:block; }
 }
+@media (max-width: 360px) {
+	.student-header { padding-right:10px; padding-left:10px; }
+	.student-header > .brand { font-size:13px; }
+	.mobile-menu { margin-right:8px; }
+	.student-header-actions { gap:5px; }
+	.student-header-actions .profile-chip { display:none; }
+}
 
 .student-profile-page { min-height:calc(100vh - 72px); display:flex; flex-direction:column; gap:22px; padding-bottom:18px; }
 .student-profile-title { margin:5px 0 1px; }

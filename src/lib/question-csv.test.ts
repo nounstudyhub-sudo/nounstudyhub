@@ -189,25 +189,25 @@ test("an unreadable PDF result with only the header contains no importable quest
   assert.deepEqual(result.errors, []);
   assert.equal(result.detected, 0);
   assert.equal(result.questions.length, 0);
-  assert.match(csvPrompt, /if the PDF is unreadable; return only the header/);
+  assert.match(csvPrompt, /If the PDF is unreadable, return only the header/);
 });
 
-test("prompt enforces key verification, option quality, negative-stem logic, and the requested CSV schema", () => {
+test("prompt defines PDF processing, answer audits, review rows, and the import CSV schema", () => {
   assert.match(csvPrompt, /Create and attach a file named question-bank-import\.csv/);
   assert.match(csvPrompt, /do not ask a follow-up question/i);
   assert.match(csvPrompt, /return the complete raw CSV as the only response/);
-  assert.match(csvPrompt, /Do not blindly rely on formatted answer keys/i);
-  assert.match(csvPrompt, /same grammatical and thematic category/i);
-  assert.match(csvPrompt, /exactly three options are valid positive examples/i);
-  assert.match(csvPrompt, /single option that does not belong/i);
-  assert.match(csvPrompt, /realistic, contextually aligned/i);
-  assert.match(csvPrompt, /Question,Option_A,Option_B,Option_C,Option_D,Correct_Answer,Explanation/);
-  assert.match(csvPrompt, /REVIEW REQUIRED/);
-  assert.match(csvPrompt, /exactly seven fields/);
-  assert.doesNotMatch(csvPrompt, /exactly 7 commas/i);
+  assert.match(csvPrompt, /Process every page in order/i);
+  assert.match(csvPrompt, /do not blindly trust the printed key/i);
+  assert.match(csvPrompt, /same type and grammatical form/i);
+  assert.match(csvPrompt, /vary the position of the correct answer/i);
+  assert.match(csvPrompt, /question,questionType,optionA,optionB,optionC,optionD,correctAnswer,explanation/);
+  assert.match(csvPrompt, /begin explanation with "REVIEW REQUIRED:"/);
+  assert.match(csvPrompt, /exactly eight fields/);
+  assert.match(csvPrompt, /consistent LF newlines/i);
+  assert.match(csvPrompt, /question-bank-audit\.txt/);
 });
 
-test("imports PDF-helper seven-column CSV and infers MCQ or TF", () => {
+test("imports legacy seven-column CSV and infers MCQ or TF", () => {
   const csv = [
     "Question,Option_A,Option_B,Option_C,Option_D,Correct_Answer,Explanation",
     '"Which is NOT a financial decision?",Investment,Financing,Dividend,Accounting,D,"Accounting is a record-keeping function."',

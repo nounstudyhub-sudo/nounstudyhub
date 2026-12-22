@@ -2,9 +2,14 @@ import { connectToDatabase } from "@/db";
 import { AiSummaryJob, Course, CourseMaterialChunk, CourseMaterialJob, objectIdOrNull, withId } from "@/db/models";
 import { requireAdmin } from "@/lib/auth";
 import { queueCourseMaterialExtraction } from "@/lib/course-material-jobs";
+import { createSignedCoursePdfUrl } from "@/lib/course-storage";
+import crypto from "node:crypto";
+
+export const dynamic = "force-dynamic";
 
 const BUCKET = "study-materials";
 type MaterialType = "material" | "summary";
+const jsonHeaders = { "Cache-Control": "no-store" };
 
 function isMaterialType(value: unknown): value is MaterialType {
   return value === "material" || value === "summary";
@@ -56,23 +61,33 @@ async function routeCourseId(params: Promise<{ id: string }>) {
   return objectIdOrNull(id);
 }
 
-export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
+export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const authError = await authorize();
   if (authError) return authError;
-  const courseId = await routeCourseId(params);
-  if (!courseId) return Response.json({ error: "Invalid course ID." }, { status: 400 });
   try {
+    const courseId = await routeCourseId(params);
+    if (!courseId) return Response.json({ error: "Invalid course ID." }, { status: 400, headers: jsonHeaders });
     await connectToDatabase();
+    const url = new URL(request.url);
+    const signedType = url.searchParams.get("type");
+    if (signedType === "material" || signedType === "summary") {
+      const course = await Course.findById(courseId).select(signedType === "material" ? "materialPdfUrl" : "summaryPdfUrl").lean();
+      if (!course) return Response.json({ error: "Course not found." }, { status: 404, headers: jsonHeaders });
+      const field = signedType === "material" ? "materialPdfUrl" : "summaryPdfUrl";
+      if (!course[field]) return Response.json({ error: "PDF not found." }, { status: 404, headers: jsonHeaders });
+      const signedUrl = await createSignedCoursePdfUrl(courseId.toString(), signedType);
+      return Response.json({ signedUrl: signedUrl.toString() }, { headers: jsonHeaders });
+    }
     const course = await Course.findById(courseId).lean();
-    if (!course) return Response.json({ error: "Course not found." }, { status: 404 });
+    if (!course) return Response.json({ error: "Course not found." }, { status: 404, headers: jsonHeaders });
     const [extractionJobs, aiSummaryJob] = await Promise.all([
       CourseMaterialJob.find({ courseId }).lean(),
       AiSummaryJob.findOne({ courseId }).lean(),
     ]);
-    return Response.json({ course: withId(course), extractionJobs, aiSummaryJob });
+    return Response.json({ course: withId(course), extractionJobs, aiSummaryJob }, { headers: jsonHeaders });
   } catch (error) {
     console.error("[study-materials] Could not load course materials.", error);
-    return Response.json({ error: "Could not load course materials." }, { status: 500 });
+    return Response.json({ error: "Could not load course materials." }, { status: 500, headers: jsonHeaders });
   }
 }
 
@@ -89,6 +104,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     return Response.json({ error: "A valid JSON request body is required." }, { status: 400 });
   }
   if (!isMaterialType(body.type)) return Response.json({ error: "Material type must be material or summary." }, { status: 400 });
+  if (typeof body.sizeBytes === "number" && (!Number.isFinite(body.sizeBytes) || body.sizeBytes <= 0 || body.sizeBytes > 50 * 1024 * 1024)) {
+    return Response.json({ error: "PDF must be 50 MB or smaller." }, { status: 413 });
+  }
 
   const config = storageConfig();
   if (!config) return Response.json({ error: "Supabase Storage is not configured on the server." }, { status: 503 });
@@ -97,7 +115,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const courseExists = await Course.exists({ _id: courseId });
     if (!courseExists) return Response.json({ error: "Course not found." }, { status: 404 });
 
-    const path = objectPath(courseId.toString(), body.type);
+    const uploadId = crypto.randomUUID();
+    const path = `${courseId.toString()}/tmp/${body.type}-${uploadId}.pdf`;
     const signUrl = new URL(`/storage/v1/object/upload/sign/${BUCKET}/${path}`, config.url);
     const signResponse = await fetch(signUrl, {
       method: "POST",
@@ -106,7 +125,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         apikey: config.serviceKey,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ upsert: true }),
+      body: JSON.stringify({ upsert: false }),
       cache: "no-store",
     });
     if (!signResponse.ok) {
@@ -137,7 +156,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
     return Response.json({
       uploadUrl: uploadUrl.toString(),
-      publicUrl: publicPdfUrl(config.url, courseId.toString(), body.type),
+      publicUrl: `${config.url}/storage/v1/object/public/${BUCKET}/${path}`,
     });
   } catch (error) {
     console.error("[study-materials] Could not create signed upload.", error);
@@ -169,12 +188,47 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   } catch {
     return Response.json({ error: "PDF URL is invalid." }, { status: 400 });
   }
-  if (suppliedUrl.origin !== expectedUrl.origin || suppliedUrl.pathname !== expectedUrl.pathname || suppliedUrl.search || suppliedUrl.hash) {
-    return Response.json({ error: "PDF URL must point to this course's file in the study-materials bucket." }, { status: 400 });
+  const tempPrefix = `/storage/v1/object/public/${BUCKET}/${courseId.toString()}/tmp/`;
+  if (suppliedUrl.origin !== expectedUrl.origin || !suppliedUrl.pathname.startsWith(tempPrefix) || suppliedUrl.search || suppliedUrl.hash) {
+    return Response.json({ error: "PDF URL must point to a temporary file in the study-materials bucket." }, { status: 400 });
   }
+  const tempPath = `${courseId.toString()}/tmp/${suppliedUrl.pathname.slice(tempPrefix.length)}`;
 
   try {
     await connectToDatabase();
+    const verifyUrl = new URL(`/storage/v1/object/authenticated/${BUCKET}/${tempPath}`, config.url);
+    const verifyResponse = await fetch(verifyUrl, {
+      headers: { Authorization: `Bearer ${config.serviceKey}`, apikey: config.serviceKey },
+      cache: "no-store",
+      signal: AbortSignal.timeout(60_000),
+    });
+    if (!verifyResponse.ok) return Response.json({ error: "The uploaded PDF could not be read from storage." }, { status: 502 });
+    const header = new Uint8Array(await verifyResponse.arrayBuffer());
+    if (header.byteLength < 5 || new TextDecoder().decode(header.subarray(0, 5)) !== "%PDF-") {
+      return Response.json({ error: "The uploaded file is not a valid PDF." }, { status: 400 });
+    }
+    if (header.byteLength > 50 * 1024 * 1024) {
+      return Response.json({ error: "PDF must be 50 MB or smaller." }, { status: 413 });
+    }
+    const finalPath = objectPath(courseId.toString(), body.type);
+    const copyUrl = new URL(`/storage/v1/object/copy/${BUCKET}`, config.url);
+    const copyResponse = await fetch(copyUrl, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${config.serviceKey}`,
+        apikey: config.serviceKey,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ sourceKey: tempPath, destinationKey: finalPath }),
+      cache: "no-store",
+    });
+    if (!copyResponse.ok) return Response.json({ error: "Could not finalize the uploaded PDF." }, { status: 502 });
+    await fetch(new URL(`/storage/v1/object/${BUCKET}`, config.url), {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${config.serviceKey}`, apikey: config.serviceKey, "Content-Type": "application/json" },
+      body: JSON.stringify({ prefixes: [tempPath] }),
+      cache: "no-store",
+    }).catch(() => undefined);
     const updated = await Course.findByIdAndUpdate(
       courseId,
       { $set: { [fieldForType(body.type)]: expectedUrl.toString() } },

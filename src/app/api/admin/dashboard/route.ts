@@ -30,7 +30,15 @@ export async function GET() {
     });
     const requests = requestRows.map((row) => {
       const user = row.userId as unknown as { _id: unknown };
-      return { request: { ...withId(row), userId: idString(user._id) }, user: withId(user) };
+      const { supporters = [], ...request } = row;
+      return {
+        request: {
+          ...withId(request),
+          userId: idString(user._id),
+          supportersCount: supporters.length,
+        },
+        user: withId(user),
+      };
     });
     return Response.json({
       stats: {

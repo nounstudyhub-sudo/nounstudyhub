@@ -1023,6 +1023,34 @@
   }
 }
 
+@media (min-width: 721px) {
+  .page:global(.ai-tool-page) {
+    padding-right: 0;
+    padding-left: 0;
+  }
+
+  .page :global(.ai-study-heading),
+  .page :global(.ai-study-course-picker),
+  .page :global(.ai-chat-panel) {
+    width: min(1210px, calc(100% - 72px));
+    max-width: none;
+    margin-right: auto;
+    margin-left: auto;
+  }
+}
+
+@media (min-width: 721px) and (max-width: 980px) {
+  .page:global(.ai-tool-page) {
+    left: 210px;
+  }
+
+  .page :global(.ai-study-heading),
+  .page :global(.ai-study-course-picker),
+  .page :global(.ai-chat-panel) {
+    width: calc(100% - 44px);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .page :global(.ai-typing-indicator span),
   .page :global(.ai-send-spinner) {

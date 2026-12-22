@@ -33,6 +33,7 @@ function profileFields(user: {
   username: string;
   email?: string;
   emailVerified?: boolean;
+  authProviders?: string[];
   matriculationNumber: string;
   phoneNumber: string | null;
   isActive: boolean;
@@ -42,6 +43,7 @@ function profileFields(user: {
     username: user.username,
     email: user.email ?? null,
     emailVerified: Boolean(user.emailVerified),
+    authProviders: user.authProviders ?? [],
     matriculationNumber: user.matriculationNumber,
     phoneNumber: user.phoneNumber,
     isActive: user.isActive,

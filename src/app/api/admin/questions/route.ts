@@ -7,7 +7,33 @@ export async function GET(request: Request) {
   try {
     await requireAdmin();
     await connectToDatabase();
-    const courseId = objectIdOrNull(new URL(request.url).searchParams.get("courseId"));
+    const search = new URL(request.url).searchParams;
+    const bankId = objectIdOrNull(search.get("bankId"));
+    if (search.has("bankId")) {
+      if (!bankId) return Response.json({ error: "Question bank not found." }, { status: 404 });
+      const bank = await QuestionBank.findById(bankId).lean();
+      if (!bank) return Response.json({ error: "Question bank not found." }, { status: 404 });
+      const page = Math.max(1, Math.floor(Number(search.get("page")) || 1));
+      const pageSize = 50;
+      const [questions, total] = await Promise.all([
+        Question.find({ bankId })
+          .sort({ createdAt: 1, _id: 1 })
+          .skip((page - 1) * pageSize)
+          .limit(pageSize)
+          .select("question questionType optionA optionB optionC optionD correctAnswer explanation createdAt")
+          .lean(),
+        Question.countDocuments({ bankId }),
+      ]);
+      return Response.json({
+        bank: withId(bank),
+        questions: questions.map((question) => withId(question)),
+        page,
+        pageSize,
+        total,
+      });
+    }
+
+    const courseId = objectIdOrNull(search.get("courseId"));
     if (!courseId) return Response.json({ banks: [] });
     const banks = await QuestionBank.find({ courseId }).sort({ year: 1, createdAt: 1 }).lean();
     const counts = await Question.aggregate([

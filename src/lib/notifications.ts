@@ -1,4 +1,5 @@
 import type { Types } from "mongoose";
+import { connectToDatabase } from "@/db";
 import { Notification, User } from "@/db/models";
 
 export type NotificationType =
@@ -12,7 +13,10 @@ export type NotificationType =
   | "flag_reviewed"
   | "motivation"
   | "leaderboard_event"
-  | "leaderboard_admin";
+  | "leaderboard_admin"
+  | "summary_ready"
+  | "summary_added"
+  | "ai_failure";
 
 export type NotificationInput = {
   recipientType: "student" | "admin";
@@ -41,6 +45,55 @@ export async function createNotification(source: string, input: NotificationInpu
     console.error(`[notification-write] source=${source} type=${input.type} failed:`, error);
     return false;
   }
+}
+
+export function notifyAdminAiFailure(input: {
+  source: "student" | "admin";
+  feature: string;
+  courseCode?: string;
+  providerErrors: { provider: string; error: string }[];
+}): void {
+  void (async () => {
+    try {
+      await connectToDatabase();
+      const feature = input.feature.trim().slice(0, 64) || "unknown";
+      const recentFailure = await Notification.exists({
+        recipientType: "admin",
+        type: "ai_failure",
+        "meta.feature": feature,
+        createdAt: { $gte: new Date(Date.now() - 5 * 60 * 1000) },
+      });
+      if (recentFailure) return;
+
+      const providerErrors = input.providerErrors.slice(0, 5).map(({ provider, error }) => ({
+        provider: String(provider).trim().slice(0, 40) || "unknown",
+        error: String(error).replace(/\s+/g, " ").trim().slice(0, 180) || "Request failed.",
+      }));
+      const courseCode = input.courseCode?.replace(/\s+/g, " ").trim().slice(0, 40);
+      const featureLabel = feature.replace(/[_-]+/g, " ");
+      const providerSummary = providerErrors.length
+        ? providerErrors.map(({ provider, error }) => `${provider}: ${error}`).join("; ")
+        : "No provider error details were recorded.";
+      const message = `${input.source === "student" ? "Student" : "Admin"} ${featureLabel} request failed${courseCode ? ` for ${courseCode}` : ""}. Providers: ${providerSummary}`.slice(0, 900);
+
+      await createNotification("ai-failure", {
+        recipientType: "admin",
+        recipientId: null,
+        type: "ai_failure",
+        title: "A recent AI request failed",
+        message,
+        link: "/admin",
+        meta: {
+          source: input.source,
+          feature,
+          courseCode: courseCode || null,
+          providerErrors,
+        },
+      });
+    } catch (error) {
+      console.error(`[notification-write] source=ai-failure failed (${error instanceof Error ? error.name : "unknown error"}).`);
+    }
+  })();
 }
 
 export async function notifyAllStudents(

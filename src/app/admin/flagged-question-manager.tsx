@@ -412,6 +412,11 @@ export default function FlaggedQuestionManager({ onCountsChange }: { onCountsCha
           onClick={() => { setSourceFilter(key); setVisibleCount(20); }}
         >{label}<span>{count}</span></button>)}
       </div>
+      <label className="flagged-search">
+        <Search size={17} aria-hidden="true"/>
+        <input value={search} onChange={(event) => { setSearch(event.target.value); setVisibleCount(20); }} placeholder="Search question or course code" aria-label="Search question or course code"/>
+        {search && <button type="button" aria-label="Clear search" onClick={() => { setSearch(""); setVisibleCount(20); }}><X size={16}/></button>}
+      </label>
       <div className="flagged-status-scroll" aria-label="Filter by status">
         {statusOptions.map((status) => <button
           type="button"
@@ -421,11 +426,6 @@ export default function FlaggedQuestionManager({ onCountsChange }: { onCountsCha
           onClick={() => { setStatusFilter(status); setVisibleCount(20); }}
         >{flagBadgeLabel(status)}<span>{statusCounts[status]}</span></button>)}
       </div>
-      <label className="flagged-search">
-        <Search size={17} aria-hidden="true"/>
-        <input value={search} onChange={(event) => { setSearch(event.target.value); setVisibleCount(20); }} placeholder="Search question or course code" aria-label="Search question or course code"/>
-        {search && <button type="button" aria-label="Clear search" onClick={() => { setSearch(""); setVisibleCount(20); }}><X size={16}/></button>}
-      </label>
     </div>
 
     {loading ? <div className="admin-panel admin-empty">Loading flagged questions…</div>

@@ -51,6 +51,8 @@ UserSchema.index({ username: 1 }, { unique: true, collation: { locale: "en", str
 UserSchema.index({ matriculationNumber: 1 }, { unique: true, name: "users_matriculation_unique" });
 UserSchema.index({ email: 1 }, { unique: true, sparse: true, name: "users_email_unique" });
 UserSchema.index({ supabaseUserId: 1 }, { unique: true, sparse: true, name: "users_supabase_id_unique" });
+UserSchema.index({ role: 1, createdAt: -1, _id: -1 }, { name: "users_role_created_id" });
+UserSchema.index({ createdAt: -1, _id: -1 }, { name: "users_created_id" });
 
 const SessionSchema = new Schema({
   token: { type: String, required: true },
@@ -76,6 +78,18 @@ const ModuleSchema = new Schema({
   courseId: { type: objectId, ref: "Course", required: true, index: true },
   title: { type: String, required: true, maxlength: 160 },
   position: { type: Number, required: true, default: 0 },
+  status: { type: String, enum: ["draft", "published", "rejected"], default: "published", required: true },
+  source: { type: String, enum: ["ai", "manual"], default: "manual", required: true },
+  aiProvider: { type: String, enum: ["groq", "openrouter", "gemini"], default: null },
+  aiPriority: { type: Number, enum: [1, 2, 3], default: null },
+  generatedAt: { type: Date, default: null },
+  sourceFileHash: { type: String, default: null, maxlength: 64 },
+  sourcePages: { type: [Number], default: [] },
+  approvedAt: { type: Date, default: null },
+  approvedBy: { type: objectId, ref: "User", default: null },
+  pendingRevision: { type: Schema.Types.Mixed, default: null },
+  coverage: { type: Schema.Types.Mixed, default: null },
+  needsReview: { type: [Schema.Types.Mixed], default: [] },
   createdAt: { type: Date, required: true, default: Date.now },
 }, commonOptions);
 
@@ -83,6 +97,20 @@ const SummarySchema = new Schema({
   moduleId: { type: objectId, ref: "Module", required: true, index: true },
   title: { type: String, required: true, maxlength: 180 },
   content: { type: String, required: true },
+  position: { type: Number, required: true, default: 0 },
+  blocks: { type: [Schema.Types.Mixed], default: [] },
+  status: { type: String, enum: ["draft", "published", "rejected"], default: "published", required: true },
+  source: { type: String, enum: ["ai", "manual"], default: "manual", required: true },
+  aiProvider: { type: String, enum: ["groq", "openrouter", "gemini"], default: null },
+  aiPriority: { type: Number, enum: [1, 2, 3], default: null },
+  generatedAt: { type: Date, default: null },
+  sourceFileHash: { type: String, default: null, maxlength: 64 },
+  sourcePages: { type: [Number], default: [] },
+  approvedAt: { type: Date, default: null },
+  approvedBy: { type: objectId, ref: "User", default: null },
+  pendingRevision: { type: Schema.Types.Mixed, default: null },
+  coverage: { type: Schema.Types.Mixed, default: null },
+  needsReview: { type: [Schema.Types.Mixed], default: [] },
   updatedAt: { type: Date, required: true, default: Date.now },
 }, commonOptions);
 
@@ -150,6 +178,7 @@ const MockAttemptSchema = new Schema({
   submittedAt: { type: Date, default: null },
 }, commonOptions);
 MockAttemptSchema.index({ submittedAt: 1, type: 1 }, { name: "attempts_submitted_type" });
+MockAttemptSchema.index({ userId: 1, submittedAt: -1 }, { name: "attempts_user_submitted" });
 MockAttemptSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0, name: "mock_attempt_expiry_ttl" });
 
 const MockAnswerSchema = new Schema({
@@ -218,18 +247,34 @@ StudyChatSchema.index({ userId: 1, courseCode: 1 }, { unique: true, name: "study
 
 const CourseRequestSchema = new Schema({
   userId: { type: objectId, ref: "User", required: true, index: true },
-  requestText: { type: String, required: true, maxlength: 120 },
+  requestText: { type: String, required: true, maxlength: 140 },
   courseCode: { type: String, default: null, maxlength: 20 },
   courseTitle: { type: String, default: null, maxlength: 160 },
   status: { type: String, required: true, default: "Pending", maxlength: 12 },
+  courseId: { type: objectId, ref: "Course", default: null },
+  declineReason: { type: String, default: null, maxlength: 500 },
+  declineNote: { type: String, default: null, maxlength: 200 },
+  decisionBy: { type: String, default: null, maxlength: 80 },
+  decisionAt: { type: Date, default: null },
+  cancelledAt: { type: Date, default: null },
+  supporters: {
+    type: [{
+      _id: false,
+      userId: { type: objectId, ref: "User", required: true },
+      supportedAt: { type: Date, required: true, default: Date.now },
+    }],
+    default: [],
+  },
   createdAt: { type: Date, required: true, default: Date.now },
 }, commonOptions);
+CourseRequestSchema.index({ "supporters.userId": 1, status: 1 }, { name: "course_requests_supporter_status" });
 
 const FlaggedQuestionSchema = new Schema({
   questionId: { type: objectId, ref: "Question", required: true },
   courseId: { type: objectId, ref: "Course", required: true },
   userId: { type: objectId, ref: "User", required: true },
   reason: { type: String, required: true, maxlength: 160 },
+  note: { type: String, default: null, maxlength: 300 },
   status: { type: String, required: true, enum: ["pending", "raw_student_flag", "ready_for_approval", "approved", "edited", "resolved", "dismissed", "deleted"], default: "raw_student_flag" },
   origin: { type: String, enum: ["AI_ANALYZED", "RAW_FALLBACK"], default: "RAW_FALLBACK" },
   aiProvider: { type: String, enum: ["groq", "openrouter", "gemini"], default: null },
@@ -273,6 +318,13 @@ const NotificationSchema = new Schema({
   createdAt: { type: Date, required: true, default: Date.now },
 }, commonOptions);
 NotificationSchema.index({ recipientType: 1, recipientId: 1, isRead: 1, createdAt: -1 }, { name: "notifications_recipient_read_created" });
+NotificationSchema.index(
+  { "meta.feature": 1, createdAt: -1 },
+  {
+    name: "admin_ai_failure_feature_created",
+    partialFilterExpression: { recipientType: "admin", type: "ai_failure" },
+  },
+);
 
 const NotificationReadReceiptSchema = new Schema({
   userId: { type: objectId, ref: "User", required: true },
@@ -308,12 +360,21 @@ const CourseMaterialJobSchema = new Schema({
   courseId: { type: objectId, ref: "Course", required: true },
   kind: { type: String, required: true, enum: ["material", "summary"] },
   sourceUrl: { type: String, required: true },
-  status: { type: String, required: true, enum: ["pending", "processing", "complete", "failed", "no_text"], default: "pending" },
+  fileHash: { type: String, default: null, maxlength: 64 },
+  status: { type: String, required: true, enum: ["pending", "processing", "complete", "failed", "no_text", "not_started", "queued"], default: "pending" },
+  extractionStatus: { type: String, enum: ["not_started", "queued", "processing", "done", "failed"], default: "queued" },
+  extractionStage: { type: String, enum: ["downloading", "reading", "cleaning", "indexing"], default: "downloading" },
   attempts: { type: Number, required: true, default: 0, min: 0 },
   pageCount: { type: Number, required: true, default: 0, min: 0 },
+  pagesProcessed: { type: Number, required: true, default: 0, min: 0 },
+  pagesTotal: { type: Number, required: true, default: 0, min: 0 },
+  wordCount: { type: Number, required: true, default: 0, min: 0 },
   extractedChars: { type: Number, required: true, default: 0, min: 0 },
   chunkCount: { type: Number, required: true, default: 0, min: 0 },
   error: { type: String, default: null, maxlength: 300 },
+  errorCode: { type: String, default: null, maxlength: 120 },
+  errorMessage: { type: String, default: null, maxlength: 300 },
+  errorDetail: { type: String, default: null, maxlength: 2000 },
   startedAt: { type: Date, default: null },
   completedAt: { type: Date, default: null },
   createdAt: { type: Date, required: true, default: Date.now },
@@ -358,6 +419,46 @@ const AiSummaryJobSchema = new Schema({
 }, commonOptions);
 AiSummaryJobSchema.index({ courseId: 1 }, { unique: true, name: "ai_summary_jobs_course_unique" });
 AiSummaryJobSchema.index({ status: 1, updatedAt: 1 }, { name: "ai_summary_jobs_status_updated" });
+
+const SummaryBatchSchema = new Schema({
+  courseId: { type: objectId, ref: "Course", required: true, index: true },
+  fileHash: { type: String, required: true, maxlength: 64 },
+  status: { type: String, required: true, enum: ["queued", "processing", "ready_for_review", "approved", "failed"], default: "queued" },
+  counts: {
+    modules: { type: Number, default: 0, min: 0 },
+    units: { type: Number, default: 0, min: 0 },
+    needsReview: { type: Number, default: 0, min: 0 },
+  },
+  notifiedAdminAt: { type: Date, default: null },
+  notifiedStudentsAt: { type: Date, default: null },
+  aiProvider: { type: String, enum: ["groq", "openrouter", "gemini"], default: null },
+  aiPriority: { type: Number, enum: [1, 2, 3], default: null },
+  attempts: { type: [Schema.Types.Mixed], default: [] },
+  progress: { type: Schema.Types.Mixed, default: null },
+  error: { type: String, default: null, maxlength: 500 },
+  createdAt: { type: Date, required: true, default: Date.now },
+  updatedAt: { type: Date, required: true, default: Date.now },
+}, commonOptions);
+SummaryBatchSchema.index({ courseId: 1, fileHash: 1 }, { unique: true, name: "summary_batches_course_file_unique" });
+
+const SummaryAuditSchema = new Schema({
+  courseId: { type: objectId, ref: "Course", required: true, index: true },
+  moduleId: { type: objectId, ref: "Module", default: null },
+  unitId: { type: objectId, ref: "Summary", default: null },
+  action: { type: String, required: true, enum: ["approve", "reject", "delete", "rename", "move", "convert", "resolve_review"], maxlength: 30 },
+  actor: { type: String, required: true, maxlength: 160 },
+  detail: { type: Schema.Types.Mixed, default: null },
+  createdAt: { type: Date, required: true, default: Date.now },
+}, commonOptions);
+SummaryAuditSchema.index({ courseId: 1, createdAt: -1 }, { name: "summary_audit_course_created" });
+
+const AdminAuditSchema = new Schema({
+  action: { type: String, required: true, enum: ["users_export"], maxlength: 30 },
+  actor: { type: String, required: true, maxlength: 160 },
+  detail: { type: Schema.Types.Mixed, default: null },
+  createdAt: { type: Date, required: true, default: Date.now },
+}, commonOptions);
+AdminAuditSchema.index({ createdAt: -1 }, { name: "admin_audit_created" });
 
 const LeaderboardCacheSchema = new Schema({
   key: { type: String, required: true },
@@ -441,6 +542,9 @@ export const AiUsage = mongoose.models.AiUsage || mongoose.model("AiUsage", AiUs
 export const CourseMaterialJob = mongoose.models.CourseMaterialJob || mongoose.model("CourseMaterialJob", CourseMaterialJobSchema, "courseMaterialJobs");
 export const CourseMaterialChunk = mongoose.models.CourseMaterialChunk || mongoose.model("CourseMaterialChunk", CourseMaterialChunkSchema, "courseMaterialChunks");
 export const AiSummaryJob = mongoose.models.AiSummaryJob || mongoose.model("AiSummaryJob", AiSummaryJobSchema, "aiSummaryJobs");
+export const SummaryBatch = mongoose.models.SummaryBatch || mongoose.model("SummaryBatch", SummaryBatchSchema, "summaryBatches");
+export const SummaryAudit = mongoose.models.SummaryAudit || mongoose.model("SummaryAudit", SummaryAuditSchema, "summaryAudits");
+export const AdminAudit = mongoose.models.AdminAudit || mongoose.model("AdminAudit", AdminAuditSchema, "adminAudits");
 export const LeaderboardCache = mongoose.models.LeaderboardCache || mongoose.model("LeaderboardCache", LeaderboardCacheSchema, "leaderboardCaches");
 export const LeaderboardSnapshot = mongoose.models.LeaderboardSnapshot || mongoose.model("LeaderboardSnapshot", LeaderboardSnapshotSchema, "leaderboardSnapshots");
 export const LeaderboardEvent = mongoose.models.LeaderboardEvent || mongoose.model("LeaderboardEvent", LeaderboardEventSchema, "leaderboardEvents");

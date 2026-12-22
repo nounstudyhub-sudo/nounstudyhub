@@ -23,7 +23,7 @@ export async function POST(request: Request) {
 
     const topic = aiText(body.topic, 300);
     if (!topic) return Response.json({ error: "Provide a topic for practice questions." }, { status: 400 });
-    const sourceChunks = await getRelevantCourseMaterialChunks(courseId.toString(), topic);
+    const sourceChunks = await getRelevantCourseMaterialChunks(courseId.toString(), topic, 5);
     const hasPdfContext = sourceChunks.length > 0;
     const validPages = new Set(sourceChunks.flatMap((chunk) => [chunk.pageStart, chunk.pageEnd]));
     const courseMaterialContext = sourceChunks.map((chunk) =>
@@ -31,8 +31,24 @@ export async function POST(request: Request) {
     ).join("\n\n");
 
     const count = Number(body.count ?? 10);
-    if (![10, 20, 30, 40, 50].includes(count)) {
-      return Response.json({ error: "Choose 10, 20, 30, 40 or 50 practice questions." }, { status: 400 });
+    const minutesByCount: Record<number, number> = {
+      10: 10,
+      20: 20,
+      30: 30,
+      40: 40,
+      50: 50,
+      60: 60,
+      70: 65,
+      80: 70,
+      90: 75,
+      100: 80,
+    };
+    if (!Object.prototype.hasOwnProperty.call(minutesByCount, count)) {
+      return Response.json({ error: "Choose a question count from 10 to 100 in increments of 10." }, { status: 400 });
+    }
+    const minutes = body.minutes === undefined ? minutesByCount[count] : Number(body.minutes);
+    if (!Number.isInteger(minutes) || minutes !== minutesByCount[count]) {
+      return Response.json({ error: "The time limit must match the selected question count." }, { status: 400 });
     }
     const requestedType = body.questionType ?? "MIXED";
     if (requestedType !== "MCQ" && requestedType !== "FBQ" && requestedType !== "MIXED") {
@@ -50,6 +66,7 @@ export async function POST(request: Request) {
       : `Return exactly ${sourceMcqCount} MCQ and ${trueFalseCount} TF questions.`;
     const result = await generateAiResponse({
       feature: "practice",
+      courseCode: course.code,
       responseMimeType: "application/json",
       maxOutputTokens: Math.min(30000, count * 550),
       prompt: [
@@ -127,6 +144,8 @@ export async function POST(request: Request) {
     );
     const session = await mongoose.startSession();
     let attemptId = "";
+    let endsAt: string | null = null;
+    let startedAt: Date | null = null;
     try {
       await session.withTransaction(async () => {
         const [attempt] = await MockAttempt.create([{
@@ -138,9 +157,11 @@ export async function POST(request: Request) {
           aiPriority: result.priority,
           aiAttempts: result.attempts,
           totalQuestions: count,
-          timeLimit: count,
+          timeLimit: minutes,
           expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
         }], { session });
+        startedAt = attempt.startedAt;
+        endsAt = new Date(attempt.startedAt.getTime() + minutes * 60_000).toISOString();
         await MockAnswer.insertMany(sessionQuestions.map((question, position) => ({
           attemptId: attempt._id,
           position,
@@ -168,7 +189,7 @@ export async function POST(request: Request) {
     }
     if (!attemptId) throw new Error("AI practice attempt transaction did not commit.");
 
-    return Response.json({ attemptId, practice: { questions: sessionQuestions }, course: { code: course.code, title: course.title }, usage: result.usage });
+    return Response.json({ attemptId, endsAt, startedAt, practice: { questions: sessionQuestions }, course: { code: course.code, title: course.title }, usage: result.usage });
   } catch (error) {
     return aiErrorResponse(error);
   }

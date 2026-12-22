@@ -1,6 +1,28 @@
 import mongoose from "mongoose";
 import { connectToDatabase } from "@/db";
-import { AdminImport, Course, CourseView, Favorite, MockAnswer, MockAttempt, Module, Question, QuestionBank, Summary, objectIdOrNull, withId } from "@/db/models";
+import {
+  AdminImport,
+  AiSummaryJob,
+  Course,
+  CourseMaterialChunk,
+  CourseMaterialJob,
+  CourseRequest,
+  CourseView,
+  Favorite,
+  MockAnswer,
+  MockAttempt,
+  Module,
+  Question,
+  QuestionBank,
+  FlaggedQuestion,
+  StudyChat,
+  StudyProgress,
+  Summary,
+  SummaryAudit,
+  SummaryBatch,
+  objectIdOrNull,
+  withId,
+} from "@/db/models";
 import { requireAdmin, safeText } from "@/lib/auth";
 import { AdminAuthorizationError } from "@/lib/auth/requireAdmin";
 import { notifyAllStudents } from "@/lib/notifications";
@@ -74,7 +96,7 @@ export async function DELETE(request: Request) {
     let found = false;
     try {
       await session.withTransaction(async () => {
-        const course = await Course.findById(courseId).select("_id").session(session).lean();
+        const course = await Course.findById(courseId).select("_id code").session(session).lean();
         if (!course) return;
         found = true;
         const modules = await Module.find({ courseId }).select("_id").session(session).lean();
@@ -83,6 +105,7 @@ export async function DELETE(request: Request) {
         const attemptIds = attempts.map((row) => row._id);
         await Summary.deleteMany({ moduleId: { $in: moduleIds } }, { session });
         await Module.deleteMany({ courseId }, { session });
+        await FlaggedQuestion.deleteMany({ courseId }, { session });
         await Question.deleteMany({ courseId }, { session });
         await QuestionBank.deleteMany({ courseId }, { session });
         await AdminImport.deleteMany({ courseId }, { session });
@@ -90,10 +113,24 @@ export async function DELETE(request: Request) {
         await MockAttempt.deleteMany({ courseId }, { session });
         await Favorite.deleteMany({ courseId }, { session });
         await CourseView.deleteMany({ courseId }, { session });
+        await StudyProgress.deleteMany({ courseId }, { session });
+        await StudyChat.deleteMany({ courseCode: course.code }, { session });
+        await CourseRequest.updateMany({ courseId }, { $set: { courseId: null } }, { session });
+        await CourseMaterialJob.deleteMany({ courseId }, { session });
+        await CourseMaterialChunk.deleteMany({ courseId }, { session });
+        await AiSummaryJob.deleteMany({ courseId }, { session });
+        await SummaryBatch.deleteMany({ courseId }, { session });
+        await SummaryAudit.deleteMany({ courseId }, { session });
         await Course.deleteOne({ _id: courseId }, { session });
       });
     } finally { await session.endSession(); }
     if (!found) return Response.json({ error: "Course not found." }, { status: 404 });
     return Response.json({ deleted: true });
-  } catch { return Response.json({ error: "Could not delete course." }, { status: 500 }); }
+  } catch (error) {
+    if (error instanceof AdminAuthorizationError) {
+      return Response.json({ error: "Admin access required." }, { status: error.status });
+    }
+    console.error(`[admin-courses] Could not delete course: ${error instanceof Error ? error.name : "unknown error"}`);
+    return Response.json({ error: "Could not delete course." }, { status: 500 });
+  }
 }

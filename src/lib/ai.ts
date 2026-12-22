@@ -1,7 +1,9 @@
 import "server-only";
+import { ApiError, FileState, GoogleGenAI, type Part } from "@google/genai";
 import { connectToDatabase } from "@/db";
 import { AiUsage } from "@/db/models";
 import { requireUser } from "@/lib/auth";
+import { notifyAdminAiFailure } from "@/lib/notifications";
 
 const DEFAULT_DAILY_LIMIT = 100;
 const USAGE_RETENTION_DAYS = 90;
@@ -12,19 +14,39 @@ type GenerateOptions = {
   feature: AiFeature;
   prompt: string;
   systemPrompt?: string;
-  image?: { mimeType: string; data: string };
+  courseCode?: string;
+  image?: AiMediaInput;
+  media?: AiMediaInput[];
   responseMimeType?: "text/plain" | "application/json";
   maxOutputTokens?: number;
   validateJson?: (value: unknown) => boolean;
+};
+
+type AiMediaInput = {
+  mimeType: string;
+  data: string | Uint8Array | Blob;
+  fileName?: string;
+};
+
+type AiMedia = {
+  mimeType: string;
+  data: string;
+  byteLength: number;
+  fileName?: string;
 };
 
 type UnifiedGenerateOptions = {
   systemPrompt?: string;
   userPrompt: string;
   jsonMode?: boolean;
-  image?: { mimeType: string; data: string };
+  media?: AiMedia[];
   maxOutputTokens?: number;
   validateJson?: (value: unknown) => boolean;
+  failureContext?: {
+    source: "student" | "admin";
+    feature: string;
+    courseCode?: string;
+  };
 };
 
 export type AiProvider = "groq" | "openrouter" | "gemini";
@@ -45,11 +67,16 @@ const PROVIDER_KEYS: Record<AiProvider, string> = {
   gemini: "GEMINI_API_KEY",
 };
 const DEFAULT_MODELS: Record<AiProvider, string> = {
-  groq: "openai/gpt-oss-120b",
-  openrouter: "meta-llama/llama-3.3-70b-instruct",
-  gemini: "gemini-3.6-flash",
+  groq: "llama-3.3-70b-versatile",
+  openrouter: "meta-llama/llama-3.3-70b-instruct:free",
+  gemini: "gemini-3.5-flash-lite",
 };
 const PROVIDER_TIMEOUT_MS = 25_000;
+const FILE_UPLOAD_TIMEOUT_MS = 120_000;
+const FILE_PROCESSING_TIMEOUT_MS = 120_000;
+const MAX_INLINE_MEDIA_BYTES = 20 * 1024 * 1024;
+const GEMINI_RETRY_DELAYS_MS = [1000, 2000, 4000] as const;
+const GEMINI_FALLBACK_MODEL = "gemini-3.8-flash";
 const MAX_RETRIES = 1;
 const reportedMissingKeys = new Set<string>();
 
@@ -77,6 +104,47 @@ export function stripMarkdownCodeFences(text: string) {
   return text.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, "$1").trim();
 }
 
+async function normalizeMedia(media: AiMediaInput[] = []): Promise<AiMedia[]> {
+  const supportedMimeTypes = new Set([
+    "image/png",
+    "image/jpeg",
+    "image/webp",
+    "image/gif",
+    "application/pdf",
+  ]);
+  const normalized: AiMedia[] = [];
+
+  for (const item of media) {
+    if (!supportedMimeTypes.has(item.mimeType)) {
+      throw new Error("AI attachments must be PNG, JPEG, WebP, GIF, or PDF files.");
+    }
+
+    let bytes: Buffer;
+    if (typeof item.data === "string") {
+      if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(item.data)) {
+        throw new Error("AI attachment data must be valid base64.");
+      }
+      bytes = Buffer.from(item.data, "base64");
+    } else if (item.data instanceof Uint8Array) {
+      bytes = Buffer.from(item.data);
+    } else if (typeof Blob !== "undefined" && item.data instanceof Blob) {
+      bytes = Buffer.from(await item.data.arrayBuffer());
+    } else {
+      throw new Error("AI attachment data must be a file, buffer, or base64 string.");
+    }
+
+    if (!bytes.length) throw new Error("AI attachments cannot be empty.");
+    normalized.push({
+      mimeType: item.mimeType,
+      data: bytes.toString("base64"),
+      byteLength: bytes.byteLength,
+      ...(item.fileName ? { fileName: item.fileName.slice(0, 200) } : {}),
+    });
+  }
+
+  return normalized;
+}
+
 function normalizeProviderText(text: string, options: UnifiedGenerateOptions) {
   const jsonMode = Boolean(options.jsonMode);
   const normalized = jsonMode ? stripMarkdownCodeFences(text) : text.trim();
@@ -91,11 +159,15 @@ function normalizeProviderText(text: string, options: UnifiedGenerateOptions) {
   return normalized;
 }
 
-function openAiContent(userPrompt: string, image?: UnifiedGenerateOptions["image"]) {
-  return image
+function openAiContent(userPrompt: string, media: AiMedia[] = []) {
+  const images = media.filter((item) => item.mimeType.startsWith("image/"));
+  return images.length
     ? [
         { type: "text", text: userPrompt },
-        { type: "image_url", image_url: { url: `data:${image.mimeType};base64,${image.data}` } },
+        ...images.map((image) => ({
+          type: "image_url",
+          image_url: { url: `data:${image.mimeType};base64,${image.data}` },
+        })),
       ]
     : userPrompt;
 }
@@ -124,7 +196,7 @@ async function requestOpenAiCompatible(options: UnifiedGenerateOptions, config: 
       model: config.model,
       messages: [
         ...(options.systemPrompt?.trim() ? [{ role: "system", content: options.systemPrompt.trim() }] : []),
-        { role: "user", content: openAiContent(options.userPrompt, options.image) },
+        { role: "user", content: openAiContent(options.userPrompt, options.media) },
       ],
       max_tokens: options.maxOutputTokens ?? 1024,
       ...(options.jsonMode ? { response_format: { type: "json_object" } } : {}),
@@ -146,49 +218,118 @@ async function requestOpenAiCompatible(options: UnifiedGenerateOptions, config: 
   return normalizeProviderText(text, options);
 }
 
-async function requestGemini(options: UnifiedGenerateOptions, apiKey: string, model: string) {
-  const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
-    {
-      method: "POST",
-      signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        ...(options.systemPrompt?.trim()
-          ? { systemInstruction: { parts: [{ text: options.systemPrompt.trim() }] } }
-          : {}),
-        contents: [{
-          role: "user",
-          parts: [
-            { text: options.userPrompt },
-            ...(options.image ? [{
-              inline_data: { mime_type: options.image.mimeType, data: options.image.data },
-            }] : []),
-          ],
-        }],
-        generationConfig: {
-          maxOutputTokens: options.maxOutputTokens ?? 1024,
-          ...(options.jsonMode ? { responseMimeType: "application/json" } : {}),
-        },
-      }),
-    },
-  );
-  if (!response.ok) {
-    throw new ProviderRequestError(`HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ""}.`, response.status);
-  }
-  const result = await response.json() as {
-    candidates?: { content?: { parts?: { text?: string }[] } }[];
-  };
-  const text = result.candidates?.[0]?.content?.parts?.map((part) => part.text ?? "").join("") ?? "";
-  return normalizeProviderText(text, options);
+function toArrayBuffer(bytes: Buffer) {
+  const arrayBuffer = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(arrayBuffer).set(bytes);
+  return arrayBuffer;
 }
 
-function orderedProviders(): AiProvider[] {
-  const configured = process.env.AI_PROVIDER_ORDER?.split(",")
-    .map((provider) => provider.trim().toLowerCase())
-    .filter((provider): provider is AiProvider => DEFAULT_PROVIDER_ORDER.includes(provider as AiProvider));
-  if (!configured?.length) return DEFAULT_PROVIDER_ORDER;
-  return [...new Set(configured), ...DEFAULT_PROVIDER_ORDER.filter((provider) => !configured.includes(provider))];
+async function geminiMediaPart(ai: GoogleGenAI, media: AiMedia): Promise<Part> {
+  if (media.byteLength <= MAX_INLINE_MEDIA_BYTES) {
+    return { inlineData: { mimeType: media.mimeType, data: media.data } };
+  }
+
+  const bytes = Buffer.from(media.data, "base64");
+  const uploaded = await ai.files.upload({
+    file: new Blob([toArrayBuffer(bytes)], { type: media.mimeType }),
+    config: {
+      mimeType: media.mimeType,
+      ...(media.fileName ? { displayName: media.fileName } : {}),
+      abortSignal: AbortSignal.timeout(FILE_UPLOAD_TIMEOUT_MS),
+    },
+  });
+  let file = uploaded;
+  const processingDeadline = Date.now() + FILE_PROCESSING_TIMEOUT_MS;
+  while (file.state === FileState.PROCESSING && Date.now() < processingDeadline) {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    if (!file.name) throw new Error("Gemini did not return a name for the uploaded file.");
+    file = await ai.files.get({ name: file.name });
+  }
+  if (file.state === FileState.FAILED) {
+    throw new Error(file.error?.message || "Gemini could not process the uploaded file.");
+  }
+  if (file.state === FileState.PROCESSING) {
+    throw new Error("Gemini file processing timed out.");
+  }
+  if (!file.uri) throw new Error("Gemini did not return a URI for the uploaded file.");
+  return { fileData: { fileUri: file.uri, mimeType: media.mimeType } };
+}
+
+function geminiErrorStatus(error: unknown) {
+  if (error instanceof ProviderRequestError) return error.statusCode;
+  if (error instanceof ApiError) return error.status;
+  return error && typeof error === "object" && "status" in error && typeof error.status === "number"
+    ? error.status
+    : undefined;
+}
+
+function geminiRequestError(error: unknown) {
+  if (error instanceof ProviderRequestError) return error;
+  const status = geminiErrorStatus(error) ?? 502;
+  if (status === 429) {
+    return new ProviderRequestError(
+      "Gemini free-tier rate limit reached. Please check your Google AI Studio quota or try again later.",
+      status,
+    );
+  }
+  const detail = error instanceof Error ? error.message : "The request failed.";
+  return new ProviderRequestError(`Gemini request failed (HTTP ${status}): ${detail}`, status);
+}
+
+async function retryGeminiGenerateContent<T>(request: () => Promise<T>): Promise<T> {
+  let retries = 0;
+  while (true) {
+    try {
+      return await request();
+    } catch (error) {
+      const status = geminiErrorStatus(error);
+      if ((status !== 429 && status !== 503) || retries >= GEMINI_RETRY_DELAYS_MS.length) {
+        throw geminiRequestError(error);
+      }
+
+      const delay = GEMINI_RETRY_DELAYS_MS[retries];
+      retries += 1;
+      console.warn(`[ai] Gemini returned HTTP ${status}; retrying in ${delay}ms (${retries}/${GEMINI_RETRY_DELAYS_MS.length}).`);
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+}
+
+async function requestGemini(options: UnifiedGenerateOptions, apiKey: string, model: string) {
+  const ai = new GoogleGenAI({ apiKey });
+  try {
+    const parts: Part[] = [{ text: options.userPrompt }];
+    for (const media of options.media ?? []) {
+      parts.push(await geminiMediaPart(ai, media));
+    }
+    const requestModel = async (modelName: string) => {
+      const response = await retryGeminiGenerateContent(() => ai.models.generateContent({
+        model: modelName,
+        contents: [{ role: "user", parts }],
+        config: {
+          ...(options.systemPrompt?.trim() ? { systemInstruction: options.systemPrompt.trim() } : {}),
+          maxOutputTokens: options.maxOutputTokens ?? 1024,
+          ...(options.jsonMode ? { responseMimeType: "application/json" } : {}),
+          abortSignal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
+        },
+      }));
+      return normalizeProviderText(response.text ?? "", options);
+    };
+
+    try {
+      return await requestModel(model);
+    } catch (error) {
+      if (!(error instanceof ProviderRequestError)
+        || (error.statusCode !== 503 && error.statusCode !== 429)
+        || model === GEMINI_FALLBACK_MODEL) {
+        throw error;
+      }
+      console.warn(`[ai] Gemini model ${model} remained unavailable; trying ${GEMINI_FALLBACK_MODEL}.`);
+      return await requestModel(GEMINI_FALLBACK_MODEL);
+    }
+  } catch (error) {
+    throw geminiRequestError(error);
+  }
 }
 
 function providerConfigs(): ProviderConfig[] {
@@ -196,7 +337,10 @@ function providerConfigs(): ProviderConfig[] {
   const openRouterApiKey = process.env.OPENROUTER_API_KEY?.trim() || undefined;
   const geminiApiKey = process.env.GEMINI_API_KEY?.trim() || undefined;
   const groqModel = process.env.GROQ_MODEL?.trim() || DEFAULT_MODELS.groq;
-  const openRouterModel = process.env.OPENROUTER_MODEL?.trim() || DEFAULT_MODELS.openrouter;
+  const configuredOpenRouterModel = process.env.OPENROUTER_MODEL?.trim() || DEFAULT_MODELS.openrouter;
+  const openRouterModel = configuredOpenRouterModel.endsWith(":free")
+    ? configuredOpenRouterModel
+    : `${configuredOpenRouterModel}:free`;
   const geminiModel = process.env.GEMINI_MODEL?.trim() || DEFAULT_MODELS.gemini;
   const byName: Record<AiProvider, ProviderConfig> = {
     groq: {
@@ -232,7 +376,7 @@ function providerConfigs(): ProviderConfig[] {
       request: (requestOptions) => requestGemini(requestOptions, geminiApiKey || "", geminiModel),
     },
   };
-  return orderedProviders().map((provider) => byName[provider]);
+  return DEFAULT_PROVIDER_ORDER.map((provider) => byName[provider]);
 }
 
 function safeProviderError(error: unknown, apiKey?: string) {
@@ -252,7 +396,8 @@ async function requestConfiguredProvider(provider: ProviderConfig, options: Unif
     try {
       return await provider.request(options);
     } catch (error) {
-      const retryable = error instanceof ProviderRequestError
+      const retryable = provider.name !== "gemini"
+        && error instanceof ProviderRequestError
         && (error.statusCode === 429 || error.statusCode >= 500);
       if (!retryable || retries >= MAX_RETRIES) throw error;
       retries += 1;
@@ -299,19 +444,30 @@ export async function testAIProvider(providerName: AiProvider) {
 }
 
 export async function generateAIResponse(options: UnifiedGenerateOptions): Promise<ProviderResult> {
+  const media = options.media ?? [];
   const headingInstruction = "When prose study content includes major module or unit topics, format them with ## headings (for example, ## 1.0 Nature and Scope of Accounting). Format sub-topics with ### headings. Keep headings concise, bold in meaning, and title-cased. Never render a heading as only bold text or a plain paragraph.";
   options = {
     ...options,
+    media,
     systemPrompt: [headingInstruction, options.systemPrompt?.trim()].filter(Boolean).join("\n\n"),
   };
   const providers = providerConfigs();
   const attempts: ProviderAttempt[] = [];
+  const hasRawMedia = media.length > 0;
+  if (hasRawMedia && !providers.some((provider) => provider.name === "gemini" && provider.apiKey)) {
+    throw new AiRouteError("Raw PDF and image attachments require a configured GEMINI_API_KEY.", 503);
+  }
 
   for (const [index, provider] of providers.entries()) {
     if (!provider.apiKey) {
       reportMissingKey(provider);
       const error = `${provider.keyName} is not configured`;
       attempts.push({ provider: provider.name, ok: false, error });
+      continue;
+    }
+
+    if (hasRawMedia && provider.name !== "gemini") {
+      attempts.push({ provider: provider.name, ok: false, error: "Raw media is routed directly to Gemini." });
       continue;
     }
 
@@ -326,10 +482,27 @@ export async function generateAIResponse(options: UnifiedGenerateOptions): Promi
     }
   }
 
-  if (providers.every((provider) => !provider.apiKey)) {
-    throw new Error("No AI providers are configured. Set GROQ_API_KEY, OPENROUTER_API_KEY, or GEMINI_API_KEY.");
+  const providerLabels: Record<AiProvider, string> = {
+    groq: "Groq",
+    openrouter: "OpenRouter",
+    gemini: "Gemini",
+  };
+  const providerErrors = attempts
+    .filter((attempt) => !attempt.ok)
+    .map((attempt) => ({
+      provider: providerLabels[attempt.provider],
+      error: attempt.error ?? "Request failed.",
+    }));
+  const aggregateError = DEFAULT_PROVIDER_ORDER
+    .map((provider) => {
+      const attempt = attempts.find((item) => item.provider === provider);
+      return `${providerLabels[provider]}: ${attempt?.error ?? "Request failed."}`;
+    })
+    .join(" | ");
+  if (options.failureContext && !hasRawMedia) {
+    notifyAdminAiFailure({ ...options.failureContext, providerErrors });
   }
-  throw new Error("All configured AI providers failed.");
+  throw new AiRouteError(aggregateError, 502);
 }
 
 function usageWindow(now: Date) {
@@ -363,7 +536,9 @@ export async function generateAiResponse({
   feature,
   prompt,
   systemPrompt,
+  courseCode,
   image,
+  media,
   responseMimeType = "text/plain",
   maxOutputTokens = 1024,
   validateJson,
@@ -380,13 +555,22 @@ export async function generateAiResponse({
   }
 
   try {
+    const normalizedMedia = await normalizeMedia([
+      ...(media ?? []),
+      ...(image ? [image] : []),
+    ]);
     const result = await generateAIResponse({
       systemPrompt,
       userPrompt: prompt,
-      image,
+      media: normalizedMedia,
       jsonMode: responseMimeType === "application/json",
       maxOutputTokens,
       validateJson,
+      failureContext: {
+        source: "student",
+        feature,
+        ...(courseCode ? { courseCode } : {}),
+      },
     });
     return {
       text: result.text,

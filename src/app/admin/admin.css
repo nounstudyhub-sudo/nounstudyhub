@@ -202,24 +202,49 @@
   .admin-header.dashboard-admin-header .admin-header-actions { gap:4px; }
   .admin-header.dashboard-admin-header .admin-user-label { max-width:50px; }
 }
-.admin-header.questions-admin-header { gap:10px; }
+.admin-header.questions-admin-header { height:78px; gap:10px; padding:0 24px; }
 .admin-header.questions-admin-header :where(button):focus-visible { outline:2px solid #0f8d5d; outline-offset:2px; }
+.admin-header.questions-admin-header .admin-menu-button { display:flex; width:38px; height:38px; flex:0 0 38px; align-items:center; justify-content:center; margin:0; border:0; border-radius:9px; background:#eaf7ee; color:#086843; font-size:16px; }
 .questions-admin-title { min-width:0; flex:1 1 auto; }
-.admin-header.questions-admin-header .questions-admin-title h1 { overflow:hidden; margin:4px 0 0; color:#132019; font-size:17px; line-height:1.2; text-overflow:ellipsis; white-space:nowrap; }
+.admin-header.questions-admin-header .questions-admin-title h1 { overflow:hidden; margin:5px 0 0; color:#132019; font-size:18px; line-height:1.2; text-overflow:ellipsis; white-space:nowrap; }
 .admin-header.questions-admin-header .admin-user-label { display:block; max-width:clamp(54px, 12vw, 130px); color:#5b6b62; font-size:11px; }
+.admin-header.questions-admin-header .admin-header-actions { flex:0 0 auto; align-items:center; gap:8px; }
+.admin-header.requested-courses-admin-header { height:78px; gap:10px; padding:0 24px; }
+.admin-header.requested-courses-admin-header :where(button):focus-visible { outline:2px solid #0f8d5d; outline-offset:2px; }
+.admin-header.requested-courses-admin-header .admin-menu-button { display:flex; width:38px; height:38px; flex:0 0 38px; align-items:center; justify-content:center; margin:0; border:0; border-radius:9px; background:#eaf7ee; color:#086843; font-size:16px; }
+.admin-header.requested-courses-admin-header .requested-courses-admin-title { min-width:0; flex:1 1 auto; }
+.admin-header.requested-courses-admin-header .requested-courses-admin-title h1 { overflow:hidden; margin:5px 0 0; color:#132019; font-size:18px; line-height:1.2; text-overflow:ellipsis; white-space:nowrap; }
+.admin-header.requested-courses-admin-header .admin-user-label { display:block; max-width:clamp(54px, 12vw, 130px); color:#5b6b62; font-size:11px; }
+.admin-header.requested-courses-admin-header .admin-header-actions { flex:0 0 auto; align-items:center; gap:8px; }
+.admin-header.requested-courses-admin-header .admin-exit-button { width:38px; height:38px; flex:0 0 38px; }
+@media (max-width:620px) {
+  .admin-header.requested-courses-admin-header { height:68px; gap:7px; padding:0 10px; }
+  .admin-header.requested-courses-admin-header .requested-courses-admin-title h1 { font-size:15px; }
+  .admin-header.requested-courses-admin-header .admin-header-actions { gap:5px; }
+  .admin-header.requested-courses-admin-header .admin-user-label { max-width:58px; font-size:10px; }
+}
+@media (max-width:350px) {
+  .admin-header.requested-courses-admin-header { gap:5px; padding:0 8px; }
+  .admin-header.requested-courses-admin-header .admin-header-actions { gap:3px; }
+  .admin-header.requested-courses-admin-header .admin-user-label { max-width:47px; font-size:9px; }
+}
 @media (max-width:850px) {
   .admin-header.questions-admin-header .admin-user-label { display:block; }
 }
 @media (max-width:620px) {
-  .admin-header.questions-admin-header { gap:7px; padding:0 10px; }
-  .admin-header.questions-admin-header .admin-menu-button { flex:0 0 44px; width:44px; height:44px; margin-right:1px; }
+  .admin-header.questions-admin-header { height:68px; gap:7px; padding:0 10px; }
+  .admin-header.questions-admin-header .admin-menu-button { flex:0 0 38px; width:38px; height:38px; margin-right:0; }
   .admin-header.questions-admin-header .questions-admin-title h1 { font-size:15px; }
   .admin-header.questions-admin-header .admin-header-actions { flex:0 0 auto; gap:6px; }
   .admin-header.questions-admin-header .admin-user-label { max-width:58px; font-size:10px; }
-  .admin-header.questions-admin-header .admin-exit-button { width:44px; height:44px; flex:0 0 44px; }
+  .admin-header.questions-admin-header .admin-exit-button { width:38px; height:38px; flex:0 0 38px; }
 }
 @media (max-width:359px) {
   .admin-header.questions-admin-header { gap:5px; padding:0 8px; }
   .admin-header.questions-admin-header .admin-header-actions { gap:4px; }
   .admin-header.questions-admin-header .admin-user-label { max-width:50px; }
+}
+@media (min-width:1024px) {
+  .admin-header.questions-admin-header .admin-menu-button,
+  .admin-header.requested-courses-admin-header .admin-menu-button { display:none; }
 }

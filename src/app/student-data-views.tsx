@@ -4,18 +4,35 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import Link from "next/link";
 import {
+  ArrowRight,
   Bell,
   BookOpen,
+  CalendarDays,
+  Check,
   CheckCheck,
+  ChevronRight,
   CircleCheck,
-  ClipboardCheck,
   CircleX,
+  Clock3,
+  ClipboardCheck,
   FilePlus2,
   Flag,
+  Heart,
+  IdCard,
+  KeyRound,
+  ListChecks,
+  Mail,
+  Pencil,
+  Phone,
+  Plus,
+  Send,
+  Shield,
   Sparkles,
   ShieldCheck,
   Trash2,
   UserPlus,
+  Users,
+  UserRound,
   X,
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
@@ -23,9 +40,13 @@ import remarkGfm from "remark-gfm";
 import { StudyMaterialActions, type CourseStudyMaterials } from "./study-material-actions";
 import DashboardCourseSearch from "./dashboard-course-search";
 import searchStyles from "./dashboard-course-search.module.css";
+import courseDetailStyles from "./student-course-content.module.css";
+import requestStyles from "./student-requests.module.css";
+import profileStyles from "./student-profile.module.css";
 import { normalizeStudyMarkdown } from "@/lib/markdown-headings";
+import type { StudentCourseOverview } from "@/lib/student-course-overview-types";
 
-type Course = CourseStudyMaterials & { id: string; code: string; title: string; description: string; questionCount: number };
+type Course = CourseStudyMaterials & { id: string; code: string; title: string; description: string; questionCount: number; favorite?: boolean };
 type Attempt = { attempt: { id: string; type?: "PAST_QUESTION" | "AI_PRACTICE"; totalQuestions: number; correctAnswers: number; unanswered: number; percentage: number; startedAt: string; timeUsed: number }; course: Course };
 type DashboardData = {
   attempts: Attempt[];
@@ -114,39 +135,51 @@ export function StudentHistory({ onOpen }: { onOpen: (item: Attempt) => void }) 
   </div>;
 }
 
-type CourseContent = {
-  course: Course;
-  banks: { id: string; year: number; questionCount: number }[];
-  modules: { id: string; title: string; units: { id: string; title: string; content: string }[] }[];
-};
+type CourseContent = StudentCourseOverview;
+
+function formatCourseCount(count: number, singular: string, plural = `${singular}s`) {
+  return `${new Intl.NumberFormat("en").format(count)} ${count === 1 ? singular : plural}`;
+}
 
 export function StudentCourseContent({
   course,
+  initialData = null,
+  initialError = "",
   initialUnit = null,
   onInitialUnitOpened,
   onMock,
-  onBack,
+  isSaved = Boolean(course.favorite),
+  onToggleSave,
 }: {
   course: Course;
+  initialData?: CourseContent | null;
+  initialError?: string;
   initialUnit?: { courseId: string; moduleId: string; unitId: string } | null;
   onInitialUnitOpened?: () => void;
   onMock: (year?: number, availableQuestions?: number) => void;
-  onBack: () => void;
+  isSaved?: boolean;
+  onToggleSave?: (course: Course) => Promise<boolean>;
 }) {
-  const [data, setData] = useState<CourseContent | null>(null);
+  const [data, setData] = useState<CourseContent | null>(initialData);
   const [moduleId, setModuleId] = useState<string | null>(null);
   const [unitId, setUnitId] = useState<string | null>(null);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(initialError);
+  const [retryCount, setRetryCount] = useState(0);
+  const [saved, setSaved] = useState(isSaved);
+  const [savePending, setSavePending] = useState(false);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      loadJson<CourseContent>(`/api/courses/${encodeURIComponent(course.id)}`).then(setData).catch((loadError: Error) => setError(loadError.message));
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, [course.id]);
+    if (initialData || (initialError && retryCount === 0)) return;
+    let active = true;
+    loadJson<CourseContent>(`/api/courses/${encodeURIComponent(course.id)}`)
+      .then((result) => { if (active) setData(result); })
+      .catch((loadError: Error) => { if (active) setError(loadError.message); });
+    return () => { active = false; };
+  }, [course.id, initialData, initialError, retryCount]);
 
   const activeModule = data?.modules.find((module) => module.id === moduleId) ?? null;
   const activeUnit = activeModule?.units.find((unit) => unit.id === unitId) ?? null;
+  const showLoading = !data && !error;
 
   const track = useCallback(async (nextModuleId?: string, nextUnitId?: string) => {
     await fetch("/api/study-progress", {
@@ -171,8 +204,191 @@ export function StudentCourseContent({
     return () => window.clearTimeout(timer);
   }, [course.id, data, initialUnit, onInitialUnitOpened, track]);
 
+  async function toggleSave() {
+    if (!onToggleSave || savePending) return;
+    const previous = saved;
+    setSaved(!previous);
+    setSavePending(true);
+    try {
+      if (!await onToggleSave(course)) setSaved(previous);
+    } finally {
+      setSavePending(false);
+    }
+  }
+
+  const banks = data ? data.banks.slice().sort((first, second) => {
+    const firstAi = first.source === "ai_summary" || first.name?.toLowerCase() === "ai generated summary";
+    const secondAi = second.source === "ai_summary" || second.name?.toLowerCase() === "ai generated summary";
+    if (firstAi !== secondAi) return firstAi ? 1 : -1;
+    return (second.year ?? Number.NEGATIVE_INFINITY) - (first.year ?? Number.NEGATIVE_INFINITY);
+  }) : [];
+
+  if (!activeModule && !activeUnit && showLoading) {
+    return <div className={`${courseDetailStyles.page} course-content-page student-course-page`} aria-busy="true">
+      <div className={courseDetailStyles.overviewGrid}>
+        <section className={courseDetailStyles.hero} role="status" aria-label="Loading course">
+          <div className={courseDetailStyles.heroTop}>
+            <span className={courseDetailStyles.loadingTile} />
+            <span className={courseDetailStyles.courseHeading}>
+              <span className={courseDetailStyles.loadingCode} />
+              <span className={courseDetailStyles.loadingTitle} />
+            </span>
+            <span className={courseDetailStyles.loadingSave} />
+          </div>
+          <div className={courseDetailStyles.stats}>
+            <span className={courseDetailStyles.statSkeleton} />
+            <span className={courseDetailStyles.statSkeleton} />
+          </div>
+          <div className={courseDetailStyles.heroLoading}><span /><span /></div>
+        </section>
+        <aside className={courseDetailStyles.materialsCard} aria-hidden="true">
+          <h2>Study materials</h2>
+          <div className={courseDetailStyles.materialSkeleton}><span /><span /></div>
+        </aside>
+        <section className={courseDetailStyles.modulesSection} aria-hidden="true">
+          <div className={courseDetailStyles.sectionHeading}><div><h2>Course modules</h2><p>Build understanding one module at a time.</p></div></div>
+          <div className={courseDetailStyles.listCard}>
+            {[0, 1].map((item) => <div className={courseDetailStyles.listSkeleton} key={item}><span /><span /><span /></div>)}
+          </div>
+        </section>
+        <section className={courseDetailStyles.banksSection} aria-hidden="true">
+          <div className={courseDetailStyles.sectionHeading}><div><h2>Question banks</h2></div></div>
+          <div className={courseDetailStyles.listCard}>
+            {[0, 1].map((item) => <div className={courseDetailStyles.listSkeleton} key={item}><span /><span /><span /></div>)}
+          </div>
+        </section>
+      </div>
+    </div>;
+  }
+
+  if (!activeModule && !activeUnit) {
+    const courseNotFound = error.toLowerCase().includes("course not found");
+    return <div className={`${courseDetailStyles.page} course-content-page student-course-page`}>
+      {courseNotFound
+        ? <section className={courseDetailStyles.notFound} role="alert">
+            <h1>Course not found</h1>
+            <p>This course is no longer available.</p>
+          </section>
+        : error
+          ? <section className={courseDetailStyles.loadError} role="alert">
+              <p>{error}</p>
+              <button type="button" onClick={() => { setData(null); setError(""); setRetryCount((count) => count + 1); }}>Retry</button>
+            </section>
+          : data && <div className={courseDetailStyles.overviewGrid}>
+              <article className={courseDetailStyles.hero}>
+                <div className={courseDetailStyles.heroTop}>
+                  <span className={courseDetailStyles.letterTile} aria-hidden="true">{course.code.slice(0, 1) || "C"}</span>
+                  <div className={courseDetailStyles.courseHeading}>
+                    <span className={courseDetailStyles.courseCode}>{course.code}</span>
+                    <h1>{course.title}</h1>
+                  </div>
+                  <button
+                    type="button"
+                    className={`${courseDetailStyles.saveButton} ${saved ? courseDetailStyles.saved : ""}`}
+                    aria-pressed={saved}
+                    aria-label={saved ? "Remove saved course" : "Save course"}
+                    disabled={savePending || !onToggleSave}
+                    onClick={() => void toggleSave()}
+                  >
+                    <Heart size={16} aria-hidden="true" fill={saved ? "currentColor" : "none"} />
+                    <span>{saved ? "Saved" : "Save"}</span>
+                  </button>
+                </div>
+                <div className={courseDetailStyles.stats}>
+                  {showLoading
+                    ? <><span className={courseDetailStyles.statSkeleton} /><span className={courseDetailStyles.statSkeleton} /></>
+                    : <><span className={courseDetailStyles.statChip}><ListChecks size={14} aria-hidden="true" />{formatCourseCount(data.course.questionCount, "question")}</span>
+                        <span className={courseDetailStyles.statChip}><BookOpen size={14} aria-hidden="true" />{formatCourseCount(data.modules.length, "module")}</span></>}
+                </div>
+                {showLoading && <div className={courseDetailStyles.heroLoading} aria-hidden="true"><span /><span /></div>}
+                {!showLoading && <>
+                  <button type="button" className={courseDetailStyles.mockButton} onClick={() => onMock()}>
+                    Attempt a mock <ArrowRight size={17} aria-hidden="true" />
+                  </button>
+                  <a className={courseDetailStyles.askTutor} href={`/dashboard?view=ai-chat&course=${encodeURIComponent(course.id)}`}>
+                    <Sparkles size={16} aria-hidden="true" /> Ask AI tutor about this course
+                  </a>
+                </>}
+              </article>
+
+              <aside className={courseDetailStyles.materialsCard}>
+                <h2>Study materials</h2>
+                {showLoading
+                  ? <div className={courseDetailStyles.materialSkeleton} aria-hidden="true"><span /><span /></div>
+                  : <StudyMaterialActions course={data.course} variant="course-card" />}
+              </aside>
+
+              <section className={courseDetailStyles.modulesSection} aria-labelledby="student-course-modules-title">
+                <div className={courseDetailStyles.sectionHeading}>
+                  <div>
+                    <h2 id="student-course-modules-title">Course modules</h2>
+                    <p>Build understanding one module at a time.</p>
+                  </div>
+                </div>
+                {showLoading
+                  ? <div className={courseDetailStyles.listCard} aria-label="Loading modules" role="status">{[0, 1, 2].map((item) => <div className={courseDetailStyles.listSkeleton} key={item}><span /><span /><span /></div>)}</div>
+                  : <div className={courseDetailStyles.listCard}>
+                      {data.modules.map((module, index) => {
+                        const hasUnits = module.units.length > 0;
+                        const rowContent = <>
+                          <span className={courseDetailStyles.numberTile}>{String(index + 1).padStart(2, "0")}</span>
+                          <span className={courseDetailStyles.rowText}>
+                            <strong>{module.title}</strong>
+                            <small>{hasUnits ? formatCourseCount(module.units.length, "unit") : "No units yet"}</small>
+                          </span>
+                          <ChevronRight className={courseDetailStyles.rowChevron} size={17} aria-hidden="true" />
+                        </>;
+                        return <Link
+                          className={`${courseDetailStyles.moduleRow} student-module-row`}
+                          key={module.id}
+                          href={`/courses/${encodeURIComponent(course.id)}/modules/${encodeURIComponent(module.id)}`}
+                          onClick={() => { void track(module.id); }}
+                        >{rowContent}</Link>;
+                      })}
+                      {!data.modules.length && <p className={courseDetailStyles.emptyMessage}>Course modules will appear here once they are added.</p>}
+                    </div>}
+              </section>
+
+              <section className={courseDetailStyles.banksSection} aria-labelledby="student-course-banks-title">
+                <div className={courseDetailStyles.sectionHeading}>
+                  <div><h2 id="student-course-banks-title">Question banks</h2></div>
+                  {!showLoading && <span className={courseDetailStyles.sectionCount}>{formatCourseCount(banks.length, "bank")}</span>}
+                </div>
+                {showLoading
+                  ? <div className={courseDetailStyles.listCard} aria-label="Loading question banks" role="status">{[0, 1].map((item) => <div className={courseDetailStyles.listSkeleton} key={item}><span /><span /><span /></div>)}</div>
+                  : <div className={courseDetailStyles.listCard}>
+                      {banks.map((bank) => {
+                        const isAiBank = bank.source === "ai_summary" || bank.name?.toLowerCase() === "ai generated summary";
+                        const bankName = isAiBank ? "AI generated summary" : bank.year === null ? bank.name || "Question bank" : String(bank.year);
+                        return <button
+                          type="button"
+                          className={`${courseDetailStyles.bankRow}${bank.questionCount ? "" : ` ${courseDetailStyles.emptyBank}`}`}
+                          key={bank.id}
+                          disabled={!bank.questionCount}
+                          aria-label={bank.questionCount
+                            ? `${bankName}, ${formatCourseCount(bank.questionCount, "question")}`
+                            : `${bankName}, No questions yet`}
+                          onClick={() => onMock(bank.year ?? undefined, bank.questionCount)}
+                        >
+                          <span className={`${courseDetailStyles.bankTile}${isAiBank ? ` ${courseDetailStyles.aiBankTile}` : ""}`}>
+                            {isAiBank ? <Sparkles size={16} aria-hidden="true" /> : <CalendarDays size={16} aria-hidden="true" />}
+                          </span>
+                          <span className={courseDetailStyles.rowText}>
+                            <strong>{bankName}{isAiBank && <span className={courseDetailStyles.aiBadge}>AI</span>}</strong>
+                            <small>{bank.questionCount ? formatCourseCount(bank.questionCount, "question") : "No questions yet"}</small>
+                          </span>
+                          {bank.questionCount > 0 && <ChevronRight className={courseDetailStyles.rowChevron} size={17} aria-hidden="true" />}
+                        </button>;
+                      })}
+                      {!banks.length && <p className={courseDetailStyles.emptyMessage}>Question banks will appear here once questions are added.</p>}
+                    </div>}
+              </section>
+            </div>}
+    </div>;
+  }
+
   return <div className="course-content-page student-course-page">
-    <button className="back-link" onClick={() => activeUnit ? setUnitId(null) : activeModule ? setModuleId(null) : onBack()}>← {activeUnit ? "Back to units" : activeModule ? "Back to modules" : "Back to courses"}</button>
+    <button className="back-link" onClick={() => activeUnit ? setUnitId(null) : setModuleId(null)}>← {activeUnit ? "Back to units" : "Back to modules"}</button>
     <header className="course-hero">
       <div className="course-hero-icon">{course.code.slice(0, 1)}</div>
       <div>
@@ -198,14 +414,6 @@ export function StudentCourseContent({
             </div>
           </div>
           {!data && !error && <div className="course-empty-state" role="status">Loading course content…</div>}
-          {data && !activeModule && <div className="module-list">
-            {data.modules.map((module, index) => <button type="button" className="module-row student-module-row" key={module.id} onClick={() => { setModuleId(module.id); void track(module.id); }}>
-              <span className="module-number">{String(index + 1).padStart(2, "0")}</span>
-              <div><strong>{module.title}</strong><small>{module.units.length} units</small></div>
-              <span className="module-status">View units</span>
-            </button>)}
-            {!data.modules.length && <div className="empty-state"><h3>No modules available</h3><p>Course materials will appear here when they are added.</p></div>}
-          </div>}
           {activeModule && !activeUnit && <div className="module-list">
             {activeModule.units.map((unit, index) => <button type="button" className="module-row student-module-row" key={unit.id} onClick={() => { setUnitId(unit.id); void track(activeModule.id, unit.id); }}>
               <span className="module-number">{String(index + 1).padStart(2, "0")}</span>
@@ -217,64 +425,29 @@ export function StudentCourseContent({
           </div>}
           {activeUnit && <article className="database-unit-content"><div className="eyebrow">{activeModule?.title}</div><h2>{activeUnit.title}</h2><div className="database-unit-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]}>{normalizeStudyMarkdown(activeUnit.content)}</ReactMarkdown></div></article>}
         </section>
-        {!activeModule && !activeUnit && <div className="detail-action-band">
-          <div><span className="eyebrow">READY TO TEST YOURSELF?</span><h3>Put your learning into practice.</h3></div>
-          <button className="button" onClick={() => onMock()}>Attempt a mock <span aria-hidden="true">→</span></button>
-        </div>}
       </main>
-      {!activeModule && !activeUnit && <aside className="detail-side">
-        <section className="side-card">
-          <div className="side-card-title"><strong>Question banks</strong><span>{data?.banks.length ?? "—"} years</span></div>
-          {!data && !error && <p className="small-note">Loading question banks…</p>}
-          {data?.banks.map((bank) => <button type="button" className="year-row student-year-row" key={bank.id} disabled={!bank.questionCount} onClick={() => onMock(bank.year, bank.questionCount)}>
-            <span>{bank.year}</span><small>{bank.questionCount} questions</small><span className="icon" aria-hidden="true">→</span>
-          </button>)}
-          {data && !data.banks.length && <p className="small-note">No past-question banks are available for this course yet.</p>}
-        </section>
-        <section className="side-card green-side">
-          <span className="icon" aria-hidden="true">✦</span>
-          <strong>Study smarter</strong>
-          <p>Try a short mock to practise what you have learned.</p>
-          <button type="button" onClick={() => onMock()}>Set up a mock <span aria-hidden="true">→</span></button>
-        </section>
-      </aside>}
     </div>
   </div>;
 }
 
-type CourseRequest = { id: string; requestText: string; courseCode?: string; courseTitle?: string; status: string; createdAt: string };
+type CourseRequest = {
+  id: string;
+  requestText: string;
+  courseCode?: string | null;
+  courseTitle?: string | null;
+  status: string;
+  createdAt: string;
+  courseId?: string | null;
+  declineReason?: string | null;
+  supportersCount?: number;
+  isOwner?: boolean;
+  supportedByMe?: boolean;
+};
 type CourseMatch = { id: string; code: string; title: string };
-
-type ProfileIconName = "user" | "id" | "calendar" | "phone" | "mail" | "lock" | "clock" | "check" | "bell" | "chevron";
-
-function ProfileIcon({ name, size = 18 }: { name: ProfileIconName; size?: number }) {
-  const icons = {
-    user: <><circle cx="12" cy="8" r="3.25"/><path d="M5 20a7 7 0 0 1 14 0"/></>,
-    id: <><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8" cy="10" r="1.6"/><path d="M5.8 15a2.4 2.4 0 0 1 4.4 0M13 10h5M13 14h5"/></>,
-    calendar: <><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></>,
-    phone: <path d="M7 3h3l1.5 4-2 1.5a14 14 0 0 0 6 6l1.5-2 4 1.5v3c0 1-1 2-2 2C10 19 5 14 5 5c0-1 1-2 2-2Z"/>,
-    mail: <><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></>,
-    lock: <><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 1 1 8 0v3M12 14v3"/></>,
-    clock: <><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></>,
-    check: <><circle cx="12" cy="12" r="9"/><path d="m8 12 2.5 2.5L16 9"/></>,
-    bell: <><path d="M18 9a6 6 0 0 0-12 0c0 7-3 8-3 9h18s-3-2-3-9M10 21h4"/></>,
-    chevron: <path d="m9 18 6-6-6-6"/>,
-  };
-  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{icons[name]}</svg>;
-}
-
-function StudentProfileShield() {
-  return <svg className="student-profile-shield-art" viewBox="0 0 180 160" role="img" aria-label="Protected account">
-    <path d="M90 10 145 31v39c0 35-21 58-55 76C56 128 35 105 35 70V31L90 10Z" fill="#e7f2e9" stroke="#bdd9c4" strokeWidth="2"/>
-    <path d="M90 24 132 40v30c0 27-15 45-42 61-27-16-42-34-42-61V40l42-16Z" fill="#f8fbf8"/>
-    <rect x="70" y="66" width="40" height="34" rx="8" fill="#148253"/>
-    <path d="M79 66v-8a11 11 0 0 1 22 0v8" fill="none" stroke="#148253" strokeWidth="6" strokeLinecap="round"/>
-    <circle cx="90" cy="82" r="3" fill="white"/><path d="M90 85v6" stroke="white" strokeWidth="2" strokeLinecap="round"/>
-    <circle cx="132" cy="105" r="19" fill="#fff" stroke="#d2e6d6" strokeWidth="2"/>
-    <path d="m124 105 5 5 10-11" fill="none" stroke="#168253" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/>
-    <circle cx="43" cy="53" r="3" fill="#91c5a0"/><circle cx="143" cy="63" r="4" fill="#b2d8ba"/><path d="M31 113h16m86-5h17" stroke="#c6dfcb" strokeWidth="2" strokeLinecap="round"/>
-  </svg>;
-}
+type CourseRequestCheck = {
+  existing: CourseMatch | null;
+  pending: { requestId: string; count: number; requestedByMe: boolean; code: string; title: string } | null;
+};
 
 export function TrashIcon() {
   return <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>;
@@ -288,115 +461,542 @@ export function NotificationBellIcon() {
   return <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/><path d="M20 4c1.5 1.5 2 3.5 2 5"/></svg>;
 }
 
-export function StudentRequests({ onBack }: { onBack: () => void }) {
+export function StudentRequests() {
   const [courseCode, setCourseCode] = useState("");
   const [courseTitle, setCourseTitle] = useState("");
   const [requests, setRequests] = useState<CourseRequest[]>([]);
+  const [pendingCount, setPendingCount] = useState(0);
+  const [listLoading, setListLoading] = useState(true);
+  const [listError, setListError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [submittedAttempt, setSubmittedAttempt] = useState(false);
+  const [codeTouched, setCodeTouched] = useState(false);
+  const [titleTouched, setTitleTouched] = useState(false);
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [duplicateCourse, setDuplicateCourse] = useState(false);
-  const [lookupField, setLookupField] = useState<"code" | "title" | null>(null);
-  const [courseSuggestionResults, setCourseSuggestionResults] = useState<CourseMatch[]>([]);
-  const activeLookupQuery = (lookupField === "title" ? courseTitle : courseCode).trim().toLowerCase();
-  const courseSuggestions = courseSuggestionResults.filter((course) => activeLookupQuery.length >= 2 && `${course.code} ${course.title}`.toLowerCase().includes(activeLookupQuery));
+  const [toast, setToast] = useState("");
+  const [courseCheck, setCourseCheck] = useState<CourseRequestCheck | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [supportingId, setSupportingId] = useState<string | null>(null);
+  const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const titleValue = courseTitle.replace(/\s+/g, " ").trim();
+  const codeError = (submittedAttempt || codeTouched || courseCode.length > 0) && !/^(?=.*[A-Z0-9])[A-Z0-9_]{3,12}$/.test(courseCode)
+    ? "Enter 3–12 letters, numbers, or underscores."
+    : "";
+  const titleError = (submittedAttempt || titleTouched || courseTitle.length > 0) && (titleValue.length < 3 || titleValue.length > 120)
+    ? "Enter a course title between 3 and 120 characters."
+    : "";
+  const pendingLimitReached = pendingCount >= 3;
+  const pendingMatch = courseCheck?.pending ?? null;
+  const existingMatch = courseCheck?.existing ?? null;
 
-  async function refresh() {
-    const data = await loadJson<{ requests: CourseRequest[] }>("/api/requests");
+  const refresh = useCallback(async () => {
+    const data = await loadJson<{ requests: CourseRequest[]; pendingCount?: number }>("/api/requests", { cache: "no-store" });
     setRequests(data.requests);
-  }
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => { refresh().catch((loadError: Error) => setError(loadError.message)); }, 0);
-    return () => window.clearTimeout(timer);
+    setPendingCount(data.pendingCount ?? data.requests.filter((item) => item.status.toLowerCase() === "pending").length);
+    setListError("");
   }, []);
 
   useEffect(() => {
-    const codeQuery = courseCode.trim();
-    const titleQuery = courseTitle.trim();
-    const query = lookupField === "title" ? titleQuery : codeQuery;
-    if (!lookupField || query.length < 2) return;
     let active = true;
-    loadJson<{ courses: CourseMatch[] }>(`/api/courses?q=${encodeURIComponent(query)}`).then((result) => {
-      if (!active) return;
-      const matches = result.courses;
-      setCourseSuggestionResults(matches.slice(0, 8));
-      setDuplicateCourse(lookupField === "title"
-        ? matches.some((course) => course.title.toLowerCase() === titleQuery.toLowerCase())
-        : matches.some((course) => course.code.toLowerCase() === codeQuery.toLowerCase()));
-    }).catch(() => {
-      if (active) setCourseSuggestionResults([]);
-    });
-    return () => { active = false; };
-  }, [courseCode, courseTitle, lookupField]);
+    const timer = window.setTimeout(() => {
+      refresh()
+        .catch((loadError: Error) => {
+          if (active) setListError(loadError.message || "Your requests could not be loaded.");
+        })
+        .finally(() => {
+          if (active) setListLoading(false);
+        });
+    }, 0);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [refresh]);
+
+  useEffect(() => {
+    const code = courseCode.trim();
+    const title = titleValue;
+    if (!code && !title) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setChecking(true);
+      const params = new URLSearchParams({ code, title });
+      loadJson<CourseRequestCheck>(`/api/courses/check?${params.toString()}`, { signal: controller.signal, cache: "no-store" })
+        .then((result) => {
+          if (!controller.signal.aborted) setCourseCheck(result);
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setCourseCheck(null);
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setChecking(false);
+        });
+    }, 300);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [courseCode, titleValue]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(""), 3800);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setSubmittedAttempt(true);
     setError("");
-    if (duplicateCourse) { setError("This course is already on the database"); return; }
-    setLoading(true);
+    if (codeError || titleError || pendingLimitReached || existingMatch || pendingMatch) return;
+    setSubmitting(true);
     try {
-      const data = await loadJson<{ request: CourseRequest }>("/api/requests", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ courseCode, courseTitle }) });
-      setRequests((current) => [data.request, ...current]);
+      const data = await loadJson<{ request: CourseRequest; pendingCount?: number }>("/api/requests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ courseCode, courseTitle: titleValue }),
+      });
+      setRequests((current) => [...current.filter((item) => item.id !== data.request.id), data.request]
+        .sort((first, second) => new Date(second.createdAt).getTime() - new Date(first.createdAt).getTime()));
+      setPendingCount(data.pendingCount ?? pendingCount + 1);
       setCourseCode("");
       setCourseTitle("");
-      try { await refresh(); }
-      catch { setError("Request submitted, but the list could not be refreshed. Reload this page to sync its status."); }
-    } catch (submitError) { setError(submitError instanceof Error ? submitError.message : "Could not submit request."); }
-    finally { setLoading(false); }
+      setCourseCheck(null);
+      setChecking(false);
+      setSubmittedAttempt(false);
+      setCodeTouched(false);
+      setTitleTouched(false);
+      setError("");
+      setToast("Request sent. We'll tell you when it's reviewed.");
+    } catch (submitError) {
+      setError(submitError instanceof Error ? submitError.message : "Could not submit request.");
+    } finally {
+      setSubmitting(false);
+    }
   }
 
-  return <div className="student-requests-page"><div className="page-heading"><div><div className="eyebrow">GROW THE LIBRARY</div><h1>Request a course</h1><p>Share the course code and title so we can review your request.</p></div></div>
-    <div className="request-layout"><section className="request-card"><span className="request-card-icon">＋</span><h2>What should we add?</h2><form onSubmit={submit}><label>Course Code<div className="request-course-lookup"><input required maxLength={20} pattern="[A-Za-z0-9-]{2,20}" value={courseCode} onFocus={() => setLookupField("code")} onChange={(event) => { setCourseCode(event.target.value.toUpperCase()); setLookupField("code"); setDuplicateCourse(false); setError(""); }} placeholder="e.g. ECO123" />{lookupField === "code" && courseCode.trim().length >= 2 && <div className="request-course-suggestions" role="listbox">{courseSuggestions.map((course) => <button type="button" role="option" aria-selected={false} key={course.id} onMouseDown={(event) => event.preventDefault()} onClick={() => { setCourseCode(course.code); setCourseTitle(course.title); setDuplicateCourse(true); setLookupField(null); }}><strong>{course.code}</strong><span>{course.title}</span></button>)}{!courseSuggestions.length && <div className="autocomplete-empty">No results found</div>}</div>}</div></label><label>Course Title<div className="request-course-lookup"><input required maxLength={160} value={courseTitle} onFocus={() => setLookupField("title")} onChange={(event) => { setCourseTitle(event.target.value); setLookupField("title"); setDuplicateCourse(false); setError(""); }} placeholder="e.g. Introduction to Economics" />{lookupField === "title" && courseTitle.trim().length >= 2 && <div className="request-course-suggestions" role="listbox">{courseSuggestions.map((course) => <button type="button" role="option" aria-selected={false} key={course.id} onMouseDown={(event) => event.preventDefault()} onClick={() => { setCourseCode(course.code); setCourseTitle(course.title); setDuplicateCourse(true); setLookupField(null); }}><strong>{course.code}</strong><span>{course.title}</span></button>)}{!courseSuggestions.length && <div className="autocomplete-empty">No results found</div>}</div>}</div></label>{duplicateCourse && <div className="form-error" role="alert">This course is already on the database</div>}{error && !duplicateCourse && <div className="form-error" role="alert">{error}</div>}<button className="button" type="submit" disabled={loading || duplicateCourse}>{loading ? "Submitting…" : "Submit request"}</button></form></section>
-      <section className="previous-requests"><div className="section-row"><div><h2>Your requests</h2><p>Current status of each course suggestion.</p></div><span className="request-count">{requests.length}</span></div>{requests.map((item) => <div className="request-row" key={item.id}><div><strong>{item.courseCode ? `${item.courseCode} ${item.courseTitle}` : item.requestText}</strong><small>{new Date(item.createdAt).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })}</small></div><span className={`status-pill ${item.status.toLowerCase()}`}>{item.status}</span></div>)}{!requests.length && <div className="empty-state"><h3>No requests yet</h3><p>Your course suggestions will appear here.</p></div>}</section></div>
-    <button className="back-link request-back" onClick={onBack}>← Return to dashboard</button>
+  async function supportRequest() {
+    if (!pendingMatch || supportingId) return;
+    setSupportingId(pendingMatch.requestId);
+    setError("");
+    try {
+      const data = await loadJson<{ request: CourseRequest; pendingCount: number }>(
+        `/api/course-requests/${encodeURIComponent(pendingMatch.requestId)}/support`,
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" },
+      );
+      setRequests((current) => [...current.filter((item) => item.id !== data.request.id), data.request]
+        .sort((first, second) => new Date(second.createdAt).getTime() - new Date(first.createdAt).getTime()));
+      setPendingCount(data.pendingCount);
+      setCourseCheck((current) => current?.pending
+        ? { ...current, pending: { ...current.pending, count: data.request.supportersCount ? data.request.supportersCount + 1 : current.pending.count + 1, requestedByMe: true } }
+        : current);
+      setToast("You’re on the list. We’ll let you know when it’s reviewed.");
+    } catch (supportError) {
+      setError(supportError instanceof Error ? supportError.message : "Could not support this request.");
+    } finally {
+      setSupportingId(null);
+    }
+  }
+
+  async function cancelRequest(requestId: string) {
+    if (!window.confirm("Cancel this request?") || cancellingId) return;
+    setCancellingId(requestId);
+    setError("");
+    try {
+      const data = await loadJson<{ pendingCount: number }>(
+        `/api/course-requests/${encodeURIComponent(requestId)}/cancel`,
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" },
+      );
+      setRequests((current) => current.filter((item) => item.id !== requestId));
+      setPendingCount(data.pendingCount);
+      setToast("Request cancelled.");
+    } catch (cancelError) {
+      setError(cancelError instanceof Error ? cancelError.message : "Could not cancel this request.");
+    } finally {
+      setCancellingId(null);
+    }
+  }
+
+  return <div className={requestStyles.page}>
+    <header className={requestStyles.header}>
+      <div className={requestStyles.eyebrow}>GROW THE LIBRARY</div>
+      <h1>Request a course</h1>
+      <p>Can&apos;t find your course? Tell us the code and title and we&apos;ll review it.</p>
+    </header>
+
+    <section className={requestStyles.steps} aria-label="How course requests work">
+      {[
+        ["1", "Submit", "code and title"],
+        ["2", "We review", "we check it"],
+        ["3", "You’re told", "in your bell"],
+      ].map(([number, title, detail]) => <div className={requestStyles.step} key={number}>
+        <span className={requestStyles.stepNumber}>{number}</span>
+        <strong>{title}</strong>
+        <small>{detail}</small>
+      </div>)}
+    </section>
+
+    <section className={requestStyles.formCard} aria-labelledby="request-form-title">
+      <div className={requestStyles.cardHeading}>
+        <span className={requestStyles.plusTile}><Plus size={21} strokeWidth={2.2} aria-hidden="true" /></span>
+        <h2 id="request-form-title">What should we add?</h2>
+      </div>
+      <form className={requestStyles.form} onSubmit={submit} noValidate>
+        <label className={requestStyles.field}>
+          <span>Course code</span>
+          <input
+            value={courseCode}
+            required
+            onBlur={() => setCodeTouched(true)}
+            onChange={(event) => {
+              setCourseCode(event.target.value.replace(/\s+/g, "").toUpperCase().slice(0, 12));
+              setCourseCheck(null);
+              setChecking(false);
+              setError("");
+            }}
+            placeholder="e.g. ECO123"
+            autoComplete="off"
+            maxLength={12}
+            aria-invalid={Boolean(codeError)}
+            aria-describedby="request-code-help request-code-error"
+            disabled={pendingLimitReached || submitting}
+          />
+          <small id="request-code-help" className={requestStyles.helper}>Letters and numbers, like ECO231 or BFN203_262.</small>
+          <span id="request-code-error" className={requestStyles.fieldError} aria-live="polite">{codeError}</span>
+        </label>
+
+        <label className={requestStyles.field}>
+          <span>Course title</span>
+          <input
+            value={courseTitle}
+            required
+            onChange={(event) => {
+              setCourseTitle(event.target.value.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s{2,}/g, " "));
+              setCourseCheck(null);
+              setChecking(false);
+              setError("");
+            }}
+            onBlur={() => {
+              setTitleTouched(true);
+              setCourseTitle((value) => value.replace(/\s+/g, " ").trim());
+            }}
+            placeholder="e.g. Introduction to Economics"
+            autoComplete="off"
+            maxLength={120}
+            aria-invalid={Boolean(titleError)}
+            aria-describedby="request-title-error"
+            disabled={pendingLimitReached || submitting}
+          />
+          <span id="request-title-error" className={requestStyles.fieldError} aria-live="polite">{titleError}</span>
+        </label>
+
+        <div className={requestStyles.liveCheck} aria-live="polite" aria-atomic="true">
+          {checking && <span className={requestStyles.checking}>Checking the library and open requests…</span>}
+          {existingMatch && <div className={`${requestStyles.notice} ${requestStyles.existingNotice}`}>
+            <span className={requestStyles.courseTile}>{existingMatch.code.slice(0, 1)}</span>
+            <div className={requestStyles.noticeCopy}>
+              <strong>This course is already in the library</strong>
+              <span><b>{existingMatch.code}</b> · {existingMatch.title}</span>
+            </div>
+            <Link className={requestStyles.noticeButton} href={`/courses/${encodeURIComponent(existingMatch.id)}`}>View course <span aria-hidden="true">→</span></Link>
+          </div>}
+          {!existingMatch && pendingMatch && <div className={`${requestStyles.notice} ${requestStyles.pendingNotice}`}>
+            <Users size={20} aria-hidden="true" />
+            <div className={requestStyles.noticeCopy}>
+              <strong>{pendingMatch.requestedByMe ? "You already requested this" : `Already requested by ${pendingMatch.count} ${pendingMatch.count === 1 ? "student" : "students"}`}</strong>
+              <span><b>{pendingMatch.code}</b>{pendingMatch.title && <> · {pendingMatch.title}</>}</span>
+            </div>
+            {!pendingMatch.requestedByMe && <button className={requestStyles.supportButton} type="button" onClick={() => void supportRequest()} disabled={supportingId === pendingMatch.requestId || pendingLimitReached}>
+              {supportingId === pendingMatch.requestId ? "Adding…" : "I need this too"}
+            </button>}
+          </div>}
+        </div>
+
+        {pendingLimitReached && <p className={requestStyles.limitNotice} role="status">You already have 3 pending requests. Cancel one or wait for it to be reviewed before submitting another.</p>}
+        {error && <p className={requestStyles.submitError} role="alert">{error}</p>}
+
+        {existingMatch ? <button className={`${requestStyles.submitButton} ${requestStyles.disabledButton}`} type="button" disabled>Already in the library</button>
+          : pendingMatch ? <button className={`${requestStyles.submitButton} ${requestStyles.disabledButton}`} type="button" disabled>{pendingMatch.requestedByMe ? "Already requested" : "Support the open request above"}</button>
+            : <button className={requestStyles.submitButton} type="submit" disabled={submitting || pendingLimitReached || Boolean(codeError || titleError) || !courseCode || !titleValue}>
+              {submitting ? <><span className={requestStyles.spinner} aria-hidden="true" />Sending…</> : <><Send size={17} aria-hidden="true" />Submit request</>}
+            </button>}
+        <p className={requestStyles.limitHelper}>You can have up to 3 pending requests at a time.</p>
+      </form>
+    </section>
+
+    <section className={requestStyles.requestsCard} aria-labelledby="your-requests-title">
+      <div className={requestStyles.requestsHeading}>
+        <div>
+          <h2 id="your-requests-title">Your requests</h2>
+          <p>Current status of each course suggestion.</p>
+        </div>
+        <span className={requestStyles.requestCount}>{requests.length}</span>
+      </div>
+      {listLoading ? <div className={requestStyles.skeletonList} role="status" aria-label="Loading your requests">
+        {Array.from({ length: 3 }, (_, index) => <div className={requestStyles.skeletonRow} key={index}><span /><span /><i /></div>)}
+      </div> : listError ? <div className={requestStyles.listError} role="alert">
+        <p>{listError}</p><button type="button" onClick={() => {
+          setListLoading(true);
+          refresh().catch((loadError: Error) => setListError(loadError.message || "Your requests could not be loaded."))
+            .finally(() => setListLoading(false));
+        }}>Retry</button>
+      </div> : requests.length ? <div className={requestStyles.requestList}>
+        {requests.map((item) => {
+          const status = item.status.toLowerCase();
+          const label = status === "approved" ? "Approved" : status === "declined" ? "Declined" : "Pending";
+          return <article className={requestStyles.requestItem} key={item.id}>
+            <div className={requestStyles.requestRow}>
+              <div className={requestStyles.requestDetails}>
+                <strong>{item.courseCode ? `${item.courseCode} ${item.courseTitle ?? ""}`.trim() : item.requestText}</strong>
+                <small>{formatRequestDate(item.createdAt)}</small>
+              </div>
+              <span className={`${requestStyles.statusChip} ${status === "approved" ? requestStyles.approved : status === "declined" ? requestStyles.declined : requestStyles.pending}`}>
+                {status === "approved" ? <CircleCheck size={14} aria-hidden="true" /> : status === "declined" ? <CircleX size={14} aria-hidden="true" /> : <Clock3 size={14} aria-hidden="true" />}
+                {label}
+              </span>
+            </div>
+            {status === "pending" && item.isOwner !== false && <button className={requestStyles.cancelButton} type="button" disabled={cancellingId === item.id} onClick={() => void cancelRequest(item.id)}>
+              {cancellingId === item.id ? "Cancelling…" : "Cancel request"}
+            </button>}
+            {status === "approved" && item.courseId && <Link className={requestStyles.viewCourseLink} href={`/courses/${encodeURIComponent(item.courseId)}`}>View course <span aria-hidden="true">→</span></Link>}
+            {status === "declined" && item.declineReason && <p className={requestStyles.declineReason}>Reason: {item.declineReason}</p>}
+          </article>;
+        })}
+      </div> : <div className={requestStyles.emptyState}>
+        <BookOpen size={24} aria-hidden="true" />
+        <strong>You haven&apos;t requested a course yet.</strong>
+        <span>When you can&apos;t find one, send it here.</span>
+      </div>}
+    </section>
+    <div className={requestStyles.toast} role="status" aria-live="polite" aria-atomic="true">{toast}</div>
   </div>;
+}
+
+function formatRequestDate(value: string) {
+  const date = new Date(value);
+  const now = new Date();
+  if (date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate()) {
+    return "Sent today";
+  }
+  return date.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
+}
+
+type ProfileDashboardData = {
+  attempts: Array<{
+    attempt: { id: string; type?: "PAST_QUESTION" | "AI_PRACTICE"; startedAt: string; submittedAt?: string; percentage: number };
+    course: { code: string; title: string };
+  }>;
+  metrics: { mocksCompleted: number; averageScore: number };
+  favorites: unknown[];
+};
+
+type ProfileActivityEvent = {
+  id: string;
+  title: string;
+  createdAt: Date;
+  kind: "account" | "mock" | "profile";
+};
+
+function profileDateTime(value: string) {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return "";
+  const now = new Date();
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  const time = date.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false });
+  if (date.toDateString() === now.toDateString()) return `Today, ${time}`;
+  if (date.toDateString() === yesterday.toDateString()) return `Yesterday, ${time}`;
+  const day = date.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+  return `${day}, ${time}`;
+}
+
+function formatProfilePhone(value: string | null) {
+  if (!value) return "";
+  const digits = value.replace(/\D/g, "");
+  const national = digits.startsWith("234") ? digits.slice(3) : digits;
+  if (national.length === 10) return `+234 ${national.slice(0, 3)} ${national.slice(3, 6)} ${national.slice(6)}`;
+  return value;
+}
+
+function normalizeProfilePhone(value: string) {
+  const trimmed = value.trim();
+  if (!trimmed) return { phone: "", error: "" };
+  if (!/^[+()\d\s-]+$/.test(trimmed)) {
+    return { phone: "", error: "Enter a valid Nigerian phone number." };
+  }
+  const digits = trimmed.replace(/\D/g, "");
+  if (trimmed.startsWith("+") && !digits.startsWith("234")) {
+    return { phone: "", error: "This profile can save Nigerian numbers only. Use a +234 number." };
+  }
+  let national = digits.startsWith("234") ? digits.slice(3) : digits;
+  if (national.startsWith("0")) national = national.slice(1);
+  if (national.length !== 10) {
+    return { phone: "", error: "Enter a 10-digit Nigerian number, optionally with a +234 prefix." };
+  }
+  return { phone: `+234-${national}`, error: "" };
 }
 
 export function StudentProfile({ user, onSave, onDelete, onViewActivity }: {
   user: { username: string; matriculationNumber: string; phoneNumber: string | null; email?: string | null; emailVerified?: boolean; createdAt: string; isActive: boolean };
   onSave: (phone: string) => Promise<void>;
-  onDelete: () => void;
+  onDelete: () => void | Promise<void>;
   onViewActivity: () => void;
 }) {
-  const [phone, setPhone] = useState(user.phoneNumber ?? "");
-  const [saved, setSaved] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
-  const [editingPhone, setEditingPhone] = useState(false);
+  const [phoneDraft, setPhoneDraft] = useState(formatProfilePhone(user.phoneNumber));
+  const [phoneSheetOpen, setPhoneSheetOpen] = useState(false);
+  const [phoneSaving, setPhoneSaving] = useState(false);
+  const [phoneError, setPhoneError] = useState("");
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [passwordBusy, setPasswordBusy] = useState(false);
   const [passwordError, setPasswordError] = useState("");
-  const [passwordSaved, setPasswordSaved] = useState(false);
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   const [studyReminders, setStudyReminders] = useState(true);
   const [accountUpdates, setAccountUpdates] = useState(true);
-  const [preferencesSaved, setPreferencesSaved] = useState(false);
   const [profileUpdatedAt, setProfileUpdatedAt] = useState<Date | null>(null);
-  const sessionStartedAt = new Date();
-  const createdAt = new Date(user.createdAt);
-  const accountCreated = `${createdAt.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })}, ${createdAt.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: true })}`;
+  const [dashboardData, setDashboardData] = useState<ProfileDashboardData | null>(null);
+  const [authProviders, setAuthProviders] = useState<string[] | null>(null);
+  const [profileDataLoading, setProfileDataLoading] = useState(true);
+  const [profileDataError, setProfileDataError] = useState("");
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteConfirmation, setDeleteConfirmation] = useState("");
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+  const [toast, setToast] = useState("");
+  const dialogRef = useRef<HTMLElement | null>(null);
 
-  async function save() {
-    const trimmedPhone = phone.trim();
-    const digits = trimmedPhone.replace(/\D/g, "");
-    if (trimmedPhone && (!/^\+?[0-9().\s-]+$/.test(trimmedPhone) || digits.length < 7 || digits.length > 15)) {
-      setError("Enter a valid phone number with 7 to 15 digits.");
+  const createdAt = new Date(user.createdAt);
+  const joinedShort = createdAt.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+  const joinedLong = createdAt.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+  const dialogOpen = phoneSheetOpen || passwordOpen || preferencesOpen || deleteOpen;
+
+  const loadProfileData = useCallback(async () => {
+    setProfileDataLoading(true);
+    setProfileDataError("");
+    try {
+      const [dashboard, profile] = await Promise.all([
+        loadJson<ProfileDashboardData>("/api/dashboard"),
+        loadJson<{ user: { authProviders?: string[] } }>("/api/profile"),
+      ]);
+      setDashboardData(dashboard);
+      setAuthProviders(profile.user.authProviders ?? []);
+    } catch (loadError) {
+      setDashboardData(null);
+      setAuthProviders([]);
+      setProfileDataError(loadError instanceof Error ? loadError.message : "Profile activity could not be loaded.");
+    } finally {
+      setProfileDataLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => { void loadProfileData(); }, 0);
+    return () => window.clearTimeout(timer);
+  }, [loadProfileData]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(""), 3200);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  const closeDialog = useCallback(() => {
+    setPhoneSheetOpen(false);
+    setPasswordOpen(false);
+    setPreferencesOpen(false);
+    setDeleteOpen(false);
+  }, []);
+
+  useEffect(() => {
+    if (!dialogOpen) return;
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const focusableSelector = "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
+    const getFocusables = () => Array.from(dialog.querySelectorAll<HTMLElement>(focusableSelector));
+    const focusables = getFocusables();
+    const initialFocus = dialog.querySelector<HTMLElement>("input:not([type='checkbox']):not([disabled])") ?? focusables[0];
+    initialFocus?.focus();
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
+    function trapFocus(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeDialog();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const currentFocusables = getFocusables();
+      if (!currentFocusables.length) return;
+      const first = currentFocusables[0];
+      const last = currentFocusables[currentFocusables.length - 1];
+      if (!dialog || !dialog.contains(document.activeElement)) {
+        event.preventDefault();
+        first.focus();
+        return;
+      }
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
+
+    document.addEventListener("keydown", trapFocus);
+    return () => {
+      document.removeEventListener("keydown", trapFocus);
+      document.body.style.overflow = previousOverflow;
+      previousFocus?.focus();
+    };
+  }, [closeDialog, dialogOpen]);
+
+  const activityEvents = useMemo(() => {
+    const events: ProfileActivityEvent[] = [];
+    const accountCreated = new Date(user.createdAt);
+    if (Number.isFinite(accountCreated.getTime())) {
+      events.push({ id: "account-created", title: "Account created", createdAt: accountCreated, kind: "account" });
+    }
+    if (profileUpdatedAt) {
+      events.push({ id: "profile-updated", title: "Profile updated", createdAt: profileUpdatedAt, kind: "profile" });
+    }
+    for (const item of dashboardData?.attempts ?? []) {
+      if (item.attempt.type === "AI_PRACTICE") continue;
+      const date = new Date(item.attempt.submittedAt ?? item.attempt.startedAt);
+      if (!Number.isFinite(date.getTime())) continue;
+      events.push({
+        id: item.attempt.id,
+        title: `Completed a mock · ${item.course.code} · ${item.attempt.percentage}%`,
+        createdAt: date,
+        kind: "mock",
+      });
+    }
+    return events.sort((first, second) => second.createdAt.getTime() - first.createdAt.getTime()).slice(0, 3);
+  }, [dashboardData, profileUpdatedAt, user.createdAt]);
+
+  async function savePhone(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const normalized = normalizeProfilePhone(phoneDraft);
+    if (normalized.error) {
+      setPhoneError(normalized.error);
       return;
     }
-    setSaving(true);
-    setError("");
+    setPhoneSaving(true);
+    setPhoneError("");
     try {
-      await onSave(trimmedPhone);
-      setPhone(trimmedPhone);
-      setSaved(true);
+      await onSave(normalized.phone);
+      setPhoneDraft(formatProfilePhone(normalized.phone || null));
       setProfileUpdatedAt(new Date());
-      setEditingPhone(false);
+      setPhoneSheetOpen(false);
+      setToast("Phone number updated");
     } catch (saveError) {
-      setSaved(false);
-      setError(saveError instanceof Error ? saveError.message : "Could not save profile.");
-    } finally { setSaving(false); }
+      setPhoneError(saveError instanceof Error ? saveError.message : "Could not save your phone number.");
+    } finally {
+      setPhoneSaving(false);
+    }
   }
 
   async function changePassword(event: React.FormEvent<HTMLFormElement>) {
@@ -407,18 +1007,21 @@ export function StudentProfile({ user, onSave, onDelete, onViewActivity }: {
     setPasswordBusy(true);
     try {
       await loadJson("/api/auth/recover", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: user.username, matriculationNumber: user.matriculationNumber, newPassword, confirmPassword }) });
-      setPasswordSaved(true);
       setPasswordOpen(false);
       setNewPassword("");
       setConfirmPassword("");
-    } catch (passwordSubmitError) { setPasswordError(passwordSubmitError instanceof Error ? passwordSubmitError.message : "Could not change password."); }
-    finally { setPasswordBusy(false); }
+      setToast("Password updated successfully");
+    } catch (passwordSubmitError) {
+      setPasswordError(passwordSubmitError instanceof Error ? passwordSubmitError.message : "Could not change password.");
+    } finally {
+      setPasswordBusy(false);
+    }
   }
 
   function saveNotificationPreferences() {
     window.localStorage.setItem("nounstudyhub-notification-preferences", JSON.stringify({ studyReminders, accountUpdates }));
-    setPreferencesSaved(true);
     setPreferencesOpen(false);
+    setToast("Notification preferences saved on this device");
   }
 
   function openNotificationPreferences() {
@@ -428,71 +1031,233 @@ export function StudentProfile({ user, onSave, onDelete, onViewActivity }: {
         const preferences = JSON.parse(stored) as { studyReminders?: boolean; accountUpdates?: boolean };
         if (typeof preferences.studyReminders === "boolean") setStudyReminders(preferences.studyReminders);
         if (typeof preferences.accountUpdates === "boolean") setAccountUpdates(preferences.accountUpdates);
-      } catch { window.localStorage.removeItem("nounstudyhub-notification-preferences"); }
+      } catch {
+        window.localStorage.removeItem("nounstudyhub-notification-preferences");
+      }
     }
     setPreferencesOpen(true);
   }
 
-  return <div className="student-profile-page">
-    <header className="student-profile-title">
+  async function confirmDeleteAccount() {
+    if (deleteConfirmation.trim() !== user.username) return;
+    setDeleteBusy(true);
+    setDeleteError("");
+    try {
+      await onDelete();
+    } catch (deleteSubmitError) {
+      setDeleteError(deleteSubmitError instanceof Error ? deleteSubmitError.message : "Could not delete your account.");
+    } finally {
+      setDeleteBusy(false);
+    }
+  }
+
+  const googleConnected = authProviders?.includes("google") ?? false;
+  const googleLinkSupported = Boolean(user.email);
+  const googleConnectHref = "/auth/login?next=%2Fdashboard%3Fview%3Dprofile";
+  const statsAvailable = Boolean(dashboardData
+    && dashboardData.metrics
+    && typeof dashboardData.metrics.mocksCompleted === "number"
+    && typeof dashboardData.metrics.averageScore === "number"
+    && Array.isArray(dashboardData.favorites));
+
+  return <div className={profileStyles.page}>
+    <header className={profileStyles.header}>
       <h1>My profile</h1>
       <p>Keep your details up to date.</p>
     </header>
-    <div className="student-profile-grid">
-      <section className="student-profile-panel student-account-panel" aria-labelledby="student-account-heading">
-        <div className="student-account-banner">
-          <div className="student-account-identity"><span className="student-account-initial">{user.username.slice(0, 1).toUpperCase()}</span><span><strong>{user.username}</strong><small>Student account</small></span></div>
-          <span className={`student-active-pill ${user.isActive ? "" : "inactive"}`}><i/>{user.isActive ? "Active" : "Inactive"}</span>
-        </div>
-        <h2 className="student-profile-section-title" id="student-account-heading">Account details</h2>
-        <div className="student-account-rows">
-          <div className="student-account-row"><div className="student-account-label"><ProfileIcon name="user"/><span>Username</span></div><strong>{user.username}</strong></div>
-          <div className="student-account-row student-email-row"><div className="student-account-label student-email-label"><ProfileIcon name="mail"/><span>Email address</span></div>{user.email ? <strong className="student-email-address" title={user.email}>{user.email}</strong> : <div className="student-email-value student-email-unlinked"><span>Not linked</span><Link href="/auth/login?linkEmail=1" className="student-link-email">Link email</Link></div>}{!user.email && <small className="student-email-helper">Add an email to log in with Google and recover your account.</small>}</div>
-          <div className="student-account-row student-matric-row"><div className="student-account-label"><ProfileIcon name="id"/><span>Matriculation number</span></div><span className="student-account-value">{user.matriculationNumber}</span><small>One account per matriculation number</small></div>
-          <div className="student-account-row"><div className="student-account-label"><ProfileIcon name="calendar"/><span>Date joined</span></div><strong>{createdAt.toLocaleDateString("en-GB", { day: "2-digit", month: "long", year: "numeric" })}</strong></div>
-          <div className="student-account-row student-phone-row"><div className="student-account-label"><ProfileIcon name="phone"/><span>Phone number <small>Optional</small></span></div><form className="student-phone-inline-form" onSubmit={(event) => { event.preventDefault(); void save(); }}>{editingPhone ? <input aria-label="Phone number" type="tel" autoComplete="tel" value={phone} onChange={(event) => { setPhone(event.target.value); setSaved(false); setError(""); }} placeholder="Add a phone number"/> : <strong>{phone || "+ Add phone number"}</strong>}<button type={editingPhone ? "submit" : "button"} className="student-add-phone" disabled={saving} onClick={() => { if (!editingPhone) { setPhone(user.phoneNumber ?? ""); setEditingPhone(true); setError(""); } }}>{saving ? "Saving…" : editingPhone ? "Save" : "Edit"}</button></form></div>
-        </div>
-        {(saved || error) && <div className="student-profile-feedback">{saved && <span role="status">Phone number updated.</span>}{error && <span role="alert">{error}</span>}</div>}
-        {passwordSaved && <div className="student-profile-feedback" role="status">Password updated successfully.</div>}
-      </section>
 
-      <div className="student-profile-side">
-        <section className="student-profile-panel student-privacy-panel">
-          <span className="student-privacy-lock"><ProfileIcon name="lock" size={17}/></span>
-          <h2>Your data stays yours</h2>
-          <p>Your account details are used only to personalise your study experience.</p>
-          <StudentProfileShield/>
+    <div className={profileStyles.columns}>
+      <div className={profileStyles.leftColumn}>
+        <section className={profileStyles.hero} aria-label="Student account overview">
+          <div className={profileStyles.heroIdentity}>
+            <span className={profileStyles.avatar} aria-hidden="true">{user.username.slice(0, 1).toUpperCase()}</span>
+            <div className={profileStyles.heroDetails}>
+              <h2>{user.username}</h2>
+              <p>Student account <span aria-hidden="true">·</span> Joined {joinedShort}</p>
+              <div className={profileStyles.statuses}>
+                <span className={user.isActive ? profileStyles.activeStatus : profileStyles.inactiveStatus}>
+                  <i aria-hidden="true" />{user.isActive ? "Active" : "Inactive"}
+                </span>
+                {user.emailVerified && <span className={profileStyles.verifiedStatus}><Check size={12} aria-hidden="true" />Email verified</span>}
+              </div>
+            </div>
+          </div>
+          {profileDataLoading && <div className={profileStyles.statsSkeleton} aria-label="Loading profile statistics" role="status"><i/><i/><i/></div>}
+          {statsAvailable && dashboardData && <div className={profileStyles.stats}>
+            <div><strong>{dashboardData.metrics.mocksCompleted.toLocaleString("en-US")}</strong><span>Mocks</span></div>
+            <div><strong>{dashboardData.metrics.averageScore.toLocaleString("en-US")}%</strong><span>Average</span></div>
+            <div><strong>{dashboardData.favorites.length.toLocaleString("en-US")}</strong><span>Saved</span></div>
+          </div>}
         </section>
-        <section className="student-profile-panel student-status-panel">
-          <div><h2>Account status</h2><span className={`student-active-pill ${user.isActive ? "" : "inactive"}`}><i/>{user.isActive ? "Active" : "Inactive"}</span></div>
-          <p>{user.isActive ? "You have access to all student features on NounStudyHub." : "Your account access is currently inactive."}</p>
+
+        <section className={profileStyles.card} aria-labelledby="profile-details-title">
+          <h2 className={profileStyles.cardTitle} id="profile-details-title">Account details</h2>
+          <div className={profileStyles.details}>
+            <div className={profileStyles.detailRow}>
+              <div className={profileStyles.detailLabel}><UserRound size={18} aria-hidden="true"/><span>Username</span></div>
+              <strong className={profileStyles.detailValue}>{user.username}</strong>
+            </div>
+            <div className={`${profileStyles.detailRow} ${profileStyles.emailRow}`}>
+              <div className={profileStyles.detailLabel}><Mail size={18} aria-hidden="true"/><span>Email</span></div>
+              {user.email ? <div className={profileStyles.emailValue}>
+                <strong>{user.email}</strong>
+                {user.emailVerified && <span className={profileStyles.verifiedPill}><Check size={11} aria-hidden="true"/>Verified</span>}
+              </div> : <div className={profileStyles.emailValue}>
+                <strong>Not linked</strong>
+                <Link className={profileStyles.linkEmail} href="/auth/login?linkEmail=1">Link email <ArrowRight size={13} aria-hidden="true"/></Link>
+                <small>Add an email to log in with Google and recover your account.</small>
+              </div>}
+            </div>
+            <div className={profileStyles.detailRow}>
+              <div className={profileStyles.detailLabel}><IdCard size={18} aria-hidden="true"/><span>Matriculation number</span></div>
+              <strong className={profileStyles.detailValue}>{user.matriculationNumber}</strong>
+            </div>
+            <div className={profileStyles.detailRow}>
+              <div className={profileStyles.detailLabel}><CalendarDays size={18} aria-hidden="true"/><span>Date joined</span></div>
+              <strong className={profileStyles.detailValue}>{joinedLong}</strong>
+            </div>
+            <div className={`${profileStyles.detailRow} ${profileStyles.phoneRow}`}>
+              <div className={profileStyles.detailLabel}><Phone size={18} aria-hidden="true"/><span>Phone <small>optional</small></span></div>
+              <strong className={profileStyles.detailValue}>{formatProfilePhone(user.phoneNumber) || "Not added"}</strong>
+              <button type="button" className={profileStyles.phoneEdit} onClick={() => { setPhoneDraft(formatProfilePhone(user.phoneNumber)); setPhoneError(""); setPhoneSheetOpen(true); }}>
+                <Pencil size={14} aria-hidden="true"/>Edit
+              </button>
+            </div>
+          </div>
         </section>
       </div>
 
-      <section className="student-profile-panel student-activity-panel" id="student-profile-activity">
-        <header className="student-profile-card-heading"><h2><ProfileIcon name="clock"/>Recent activity</h2></header>
-        <div className="student-activity-list">
-          <div className="student-activity-row"><span className="student-activity-check"><ProfileIcon name="check" size={17}/></span><span><strong>Logged in successfully</strong><small>Current session, {sessionStartedAt.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}</small></span></div>
-          <div className="student-activity-row"><span className="student-activity-check"><ProfileIcon name="check" size={17}/></span><span><strong>Profile updated</strong><small>{profileUpdatedAt ? `Today, ${profileUpdatedAt.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}` : "No recent updates"}</small></span></div>
-          <div className="student-activity-row"><span className="student-activity-check"><ProfileIcon name="check" size={17}/></span><span><strong>Account created</strong><small>{accountCreated}</small></span></div>
-        </div>
-        <button type="button" className="student-profile-card-link" onClick={onViewActivity}>View all activity <span aria-hidden="true">→</span></button>
-      </section>
+      <div className={profileStyles.rightColumn}>
+        <section className={profileStyles.card} aria-labelledby="profile-security-title">
+          <h2 className={profileStyles.cardTitle} id="profile-security-title">Sign-in and security</h2>
+          <div className={profileStyles.securityRows}>
+            <button type="button" className={profileStyles.securityRow} onClick={() => { setPasswordError(""); setPasswordOpen(true); }}>
+              <span className={profileStyles.securityIcon}><KeyRound size={17} aria-hidden="true"/></span>
+              <span className={profileStyles.securityText}><strong>Password</strong><small>Change your password</small></span>
+              <ChevronRight size={17} aria-hidden="true"/>
+            </button>
+            {(googleConnected || googleLinkSupported) && <div className={profileStyles.securityRow}>
+              <span className={profileStyles.securityIcon}><ShieldCheck size={17} aria-hidden="true"/></span>
+              <span className={profileStyles.securityText}><strong>Google sign-in</strong><small>Log in faster with Google</small></span>
+              {googleConnected
+                ? <span className={profileStyles.connected}><Check size={12} aria-hidden="true"/>Connected</span>
+                : <Link className={profileStyles.connectLink} href={googleConnectHref}>Connect <ArrowRight size={13} aria-hidden="true"/></Link>}
+            </div>}
+            <button type="button" className={profileStyles.securityRow} onClick={openNotificationPreferences}>
+              <span className={profileStyles.securityIcon}><Bell size={17} aria-hidden="true"/></span>
+              <span className={profileStyles.securityText}><strong>Notification preferences</strong><small>Choose what you hear about</small></span>
+              <ChevronRight size={17} aria-hidden="true"/>
+            </button>
+          </div>
+        </section>
 
-      <section className="student-profile-panel student-quick-actions-panel">
-        <header className="student-profile-card-heading"><h2>Quick actions</h2></header>
-        <div className="student-quick-actions">
-          <button type="button" className="student-quick-action" onClick={() => { setPasswordError(""); setPasswordOpen(true); }}><span className="student-quick-action-icon"><ProfileIcon name="lock"/></span><span>Change password</span><ProfileIcon name="chevron"/></button>
-          <button type="button" className="student-quick-action" onClick={openNotificationPreferences}><span className="student-quick-action-icon"><ProfileIcon name="bell"/></span><span>Notification preferences</span><ProfileIcon name="chevron"/></button>
-          <button type="button" className="student-quick-action student-delete-action" onClick={() => { if (window.confirm("Permanently delete your account and all associated study data? This cannot be undone. Your username will become available again.")) onDelete(); }}><span className="student-quick-action-icon"><TrashIcon/></span><span>Delete account</span><ProfileIcon name="chevron"/></button>
-        </div>
-        {preferencesSaved && <p className="student-profile-feedback" role="status">Notification preferences saved on this device.</p>}
-      </section>
+        {profileDataLoading ? <section className={`${profileStyles.card} ${profileStyles.activityCard}`} aria-label="Loading recent activity" role="status">
+          <h2 className={profileStyles.cardTitle}>Recent activity</h2>
+          <div className={profileStyles.activitySkeleton}><i/><i/><i/></div>
+        </section> : activityEvents.length > 0 && <section className={`${profileStyles.card} ${profileStyles.activityCard}`} aria-labelledby="profile-activity-title">
+          <h2 className={profileStyles.cardTitle} id="profile-activity-title">Recent activity</h2>
+          <div className={profileStyles.activityList}>
+            {activityEvents.map((event) => <div className={profileStyles.activityRow} key={event.id}>
+              <span className={profileStyles.activityIcon}>
+                {event.kind === "mock" ? <ClipboardCheck size={16} aria-hidden="true"/> : event.kind === "profile" ? <Pencil size={15} aria-hidden="true"/> : <UserPlus size={16} aria-hidden="true"/>}
+              </span>
+              <span className={profileStyles.activityText}><strong>{event.title}</strong><small>{profileDateTime(event.createdAt.toISOString())}</small></span>
+            </div>)}
+          </div>
+          <button type="button" className={profileStyles.activityLink} onClick={onViewActivity}>View all activity <ArrowRight size={14} aria-hidden="true"/></button>
+        </section>}
+
+        <aside className={profileStyles.privacyNote}>
+          <Shield size={20} aria-hidden="true"/>
+          <p>Your data stays yours. Your details are only used to personalise your study experience.</p>
+          <Link href="/privacy">Privacy policy <ArrowRight size={13} aria-hidden="true"/></Link>
+        </aside>
+
+        <section className={profileStyles.dangerCard} aria-labelledby="profile-danger-title">
+          <div>
+            <span className={profileStyles.dangerEyebrow}>DANGER ZONE</span>
+            <h2 id="profile-danger-title">Delete account</h2>
+            <p>Permanently remove your account and study history.</p>
+          </div>
+          <button type="button" className={profileStyles.deleteButton} onClick={() => { setDeleteConfirmation(""); setDeleteError(""); setDeleteOpen(true); }}>
+            <Trash2 size={15} aria-hidden="true"/>Delete
+          </button>
+        </section>
+      </div>
     </div>
-    <footer className="student-profile-footer">© 2026 NounStudyHub. All rights reserved.</footer>
 
-    {passwordOpen && <div className="student-profile-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setPasswordOpen(false); }}><section className="student-profile-modal" role="dialog" aria-modal="true" aria-labelledby="student-password-title"><button type="button" className="student-profile-modal-close" aria-label="Close" onClick={() => setPasswordOpen(false)}>×</button><span className="student-privacy-lock"><ProfileIcon name="lock"/></span><h2 id="student-password-title">Change password</h2><p>Choose a new password with at least 8 characters.</p><form onSubmit={(event) => void changePassword(event)}><label>New password<input type="password" autoComplete="new-password" minLength={8} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} required/></label><label>Confirm new password<input type="password" autoComplete="new-password" minLength={8} value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} required/></label>{passwordError && <span className="student-profile-form-error" role="alert">{passwordError}</span>}<button className="student-profile-primary" type="submit" disabled={passwordBusy}>{passwordBusy ? "Updating…" : "Update password"}</button></form></section></div>}
-    {preferencesOpen && <div className="student-profile-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setPreferencesOpen(false); }}><section className="student-profile-modal student-preferences-modal" role="dialog" aria-modal="true" aria-labelledby="student-preferences-title"><button type="button" className="student-profile-modal-close" aria-label="Close" onClick={() => setPreferencesOpen(false)}>×</button><span className="student-privacy-lock"><ProfileIcon name="bell"/></span><h2 id="student-preferences-title">Notification preferences</h2><p>Choose which updates you would like to receive on this device.</p><label className="student-preference-toggle"><span><strong>Study reminders</strong><small>Updates about your study activity</small></span><input type="checkbox" checked={studyReminders} onChange={(event) => setStudyReminders(event.target.checked)}/></label><label className="student-preference-toggle"><span><strong>Account updates</strong><small>Important changes to your account</small></span><input type="checkbox" checked={accountUpdates} onChange={(event) => setAccountUpdates(event.target.checked)}/></label><button type="button" className="student-profile-primary" onClick={saveNotificationPreferences}>Save preferences</button></section></div>}
+    {profileDataError && !profileDataLoading && <div className={profileStyles.loadError} role="alert">{profileDataError}<button type="button" onClick={() => void loadProfileData()}>Retry</button></div>}
+    <footer className={profileStyles.footer}>© 2026 NounStudyHub. All rights reserved.</footer>
+    <div className={profileStyles.toast} role="status" aria-live="polite" aria-atomic="true">{toast}</div>
+
+    {phoneSheetOpen && <div className={profileStyles.backdrop} onMouseDown={(event) => { if (event.target === event.currentTarget) setPhoneSheetOpen(false); }}>
+      <section className={profileStyles.sheet} role="dialog" aria-modal="true" aria-labelledby="profile-phone-title" ref={dialogRef} tabIndex={-1}>
+        <button type="button" className={profileStyles.closeButton} aria-label="Close phone editor" onClick={() => setPhoneSheetOpen(false)}><X size={19} aria-hidden="true"/></button>
+        <span className={profileStyles.sheetIcon}><Phone size={18} aria-hidden="true"/></span>
+        <h2 id="profile-phone-title">Edit phone number</h2>
+        <p>Your phone number is optional and can be removed at any time.</p>
+        <form className={profileStyles.sheetForm} onSubmit={(event) => void savePhone(event)}>
+          <label htmlFor="profile-phone-input">Phone number <span>optional</span></label>
+          <input id="profile-phone-input" type="tel" inputMode="tel" autoComplete="tel" value={phoneDraft} onChange={(event) => { setPhoneDraft(event.target.value); setPhoneError(""); }} placeholder="+234 705 871 2144"/>
+          <small>Use a 10-digit Nigerian number, or include the +234 prefix. Leave blank to remove it.</small>
+          {phoneError && <p className={profileStyles.formError} role="alert">{phoneError}</p>}
+          <div className={profileStyles.sheetActions}>
+            <button type="button" className={profileStyles.secondaryButton} onClick={() => setPhoneSheetOpen(false)} disabled={phoneSaving}>Cancel</button>
+            <button type="submit" className={profileStyles.primaryButton} disabled={phoneSaving}>{phoneSaving ? "Saving…" : "Save"}</button>
+          </div>
+        </form>
+      </section>
+    </div>}
+
+    {passwordOpen && <div className={profileStyles.backdrop} onMouseDown={(event) => { if (event.target === event.currentTarget) setPasswordOpen(false); }}>
+      <section className={profileStyles.sheet} role="dialog" aria-modal="true" aria-labelledby="student-password-title" ref={dialogRef} tabIndex={-1}>
+        <button type="button" className={profileStyles.closeButton} aria-label="Close password form" onClick={() => setPasswordOpen(false)}><X size={19} aria-hidden="true"/></button>
+        <span className={profileStyles.sheetIcon}><KeyRound size={18} aria-hidden="true"/></span>
+        <h2 id="student-password-title">Change password</h2>
+        <p>Choose a new password with at least 8 characters.</p>
+        <form className={profileStyles.sheetForm} onSubmit={(event) => void changePassword(event)}>
+          <label htmlFor="profile-new-password">New password</label>
+          <input id="profile-new-password" type="password" autoComplete="new-password" minLength={8} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} required/>
+          <label htmlFor="profile-confirm-password">Confirm new password</label>
+          <input id="profile-confirm-password" type="password" autoComplete="new-password" minLength={8} value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} required/>
+          {passwordError && <p className={profileStyles.formError} role="alert">{passwordError}</p>}
+          <div className={profileStyles.sheetActions}>
+            <button type="button" className={profileStyles.secondaryButton} onClick={() => setPasswordOpen(false)} disabled={passwordBusy}>Cancel</button>
+            <button className={profileStyles.primaryButton} type="submit" disabled={passwordBusy}>{passwordBusy ? "Updating…" : "Update password"}</button>
+          </div>
+        </form>
+      </section>
+    </div>}
+
+    {preferencesOpen && <div className={profileStyles.backdrop} onMouseDown={(event) => { if (event.target === event.currentTarget) setPreferencesOpen(false); }}>
+      <section className={profileStyles.sheet} role="dialog" aria-modal="true" aria-labelledby="student-preferences-title" ref={dialogRef} tabIndex={-1}>
+        <button type="button" className={profileStyles.closeButton} aria-label="Close notification preferences" onClick={() => setPreferencesOpen(false)}><X size={19} aria-hidden="true"/></button>
+        <span className={profileStyles.sheetIcon}><Bell size={18} aria-hidden="true"/></span>
+        <h2 id="student-preferences-title">Notification preferences</h2>
+        <p>Choose which updates you would like to receive on this device.</p>
+        <label className={profileStyles.preferenceToggle}><span><strong>Study reminders</strong><small>Updates about your study activity</small></span><input type="checkbox" checked={studyReminders} onChange={(event) => setStudyReminders(event.target.checked)}/></label>
+        <label className={profileStyles.preferenceToggle}><span><strong>Account updates</strong><small>Important changes to your account</small></span><input type="checkbox" checked={accountUpdates} onChange={(event) => setAccountUpdates(event.target.checked)}/></label>
+        <div className={profileStyles.sheetActions}><button type="button" className={profileStyles.secondaryButton} onClick={() => setPreferencesOpen(false)}>Cancel</button><button type="button" className={profileStyles.primaryButton} onClick={saveNotificationPreferences}>Save preferences</button></div>
+      </section>
+    </div>}
+
+    {deleteOpen && <div className={profileStyles.backdrop} onMouseDown={(event) => { if (event.target === event.currentTarget && !deleteBusy) setDeleteOpen(false); }}>
+      <section className={`${profileStyles.sheet} ${profileStyles.deleteSheet}`} role="dialog" aria-modal="true" aria-labelledby="profile-delete-title" ref={dialogRef} tabIndex={-1}>
+        <button type="button" className={profileStyles.closeButton} aria-label="Close delete account confirmation" disabled={deleteBusy} onClick={() => setDeleteOpen(false)}><X size={19} aria-hidden="true"/></button>
+        <span className={profileStyles.deleteSheetIcon}><Trash2 size={18} aria-hidden="true"/></span>
+        <h2 id="profile-delete-title">Delete your account?</h2>
+        <p>This permanently removes your account, saved courses, mocks, requests, notifications, and study history. This cannot be undone.</p>
+        <label className={profileStyles.confirmLabel} htmlFor="profile-delete-confirm">Type your username <strong>{user.username}</strong> to confirm</label>
+        <input id="profile-delete-confirm" className={profileStyles.confirmInput} value={deleteConfirmation} onChange={(event) => { setDeleteConfirmation(event.target.value); setDeleteError(""); }} autoComplete="off"/>
+        {deleteError && <p className={profileStyles.formError} role="alert">{deleteError}</p>}
+        <div className={profileStyles.sheetActions}>
+          <button type="button" className={profileStyles.secondaryButton} disabled={deleteBusy} onClick={() => setDeleteOpen(false)}>Cancel</button>
+          <button type="button" className={profileStyles.dangerConfirmButton} disabled={deleteBusy || deleteConfirmation.trim() !== user.username} onClick={() => void confirmDeleteAccount()}>
+            <Trash2 size={15} aria-hidden="true"/>{deleteBusy ? "Deleting…" : "Delete account"}
+          </button>
+        </div>
+      </section>
+    </div>}
   </div>;
 }
 
@@ -520,6 +1285,8 @@ function notificationTime(value: string) {
 }
 
 function notificationAction(type?: string) {
+  if (type === "summary_ready") return "Review summary →";
+  if (type === "summary_added") return "Open course →";
   if (type === "course_requested") return "Review request →";
   if (type === "question_flagged") return "Review flagged question →";
   if (type === "mock_submitted") return "View submission →";
@@ -583,12 +1350,12 @@ export function NotificationCenter({ onSelect, role }: {
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      void refresh().catch((loadError: Error) => setError(loadError.message));
+      void refresh().catch(() => setError("Couldn’t load notifications. Please try again."));
     }, 0);
     const interval = window.setInterval(() => {
-      void refresh().catch((loadError: Error) => setError(loadError.message));
+      void refresh().catch(() => setError("Couldn’t load notifications. Please try again."));
     }, 30000);
-    const onFocus = () => void refresh().catch((loadError: Error) => setError(loadError.message));
+    const onFocus = () => void refresh().catch(() => setError("Couldn’t load notifications. Please try again."));
     window.addEventListener("focus", onFocus);
     return () => {
       window.clearTimeout(timer);
@@ -600,7 +1367,7 @@ export function NotificationCenter({ onSelect, role }: {
   useEffect(() => {
     if (!open) return;
     const timer = window.setTimeout(() => {
-      void refresh().catch((loadError: Error) => setError(loadError.message));
+      void refresh().catch(() => setError("Couldn’t load notifications. Please try again."));
     }, 0);
     return () => window.clearTimeout(timer);
   }, [open, refresh]);
@@ -663,7 +1430,7 @@ export function NotificationCenter({ onSelect, role }: {
     } catch (requestError) {
       setNotifications(previousNotifications);
       setUnreadCount(previousUnreadCount);
-      setError(requestError instanceof Error ? requestError.message : "Could not mark notifications as read.");
+      setError("Couldn’t mark notifications as read. Please try again.");
     } finally {
       setBusy(false);
     }
@@ -680,7 +1447,7 @@ export function NotificationCenter({ onSelect, role }: {
       setUnreadCount(0);
       setConfirmClear(false);
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : "Could not clear notifications.");
+      setError("Couldn’t clear notifications. Please try again.");
     } finally {
       setBusy(false);
     }
@@ -709,14 +1476,34 @@ export function NotificationCenter({ onSelect, role }: {
       } catch (requestError) {
         setNotifications(previousNotifications);
         setUnreadCount(previousUnreadCount);
-        setError(requestError instanceof Error ? requestError.message : "Could not mark notification as read.");
+        setError("Couldn’t mark notification as read. Please try again.");
       }
     }
     closePanel();
-    await onSelect(notification);
+    try {
+      await onSelect(notification);
+    } catch {
+      setError("Couldn’t open that notification. Please try again.");
+    }
   }
 
-  return <div className={`notification-center ${role} relative z-[35] shrink-0`} ref={containerRef}>
+  return <>
+    {error && <div
+      className="fixed right-4 top-16 z-[100] flex max-w-[calc(100vw-2rem)] items-center gap-2.5 rounded-[12px] border border-[#f2c6c6] bg-[#fdeaea] px-3.5 py-2.5 text-[13px] font-medium text-[#b3363a] shadow-sm"
+      role="alert"
+      aria-live="polite"
+    >
+      <span className="min-w-0 flex-1">{error}</span>
+      <button
+        type="button"
+        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full hover:bg-[#f8dede] focus-visible:outline-2 focus-visible:outline-[#b3363a]"
+        aria-label="Dismiss notification error"
+        onClick={() => setError("")}
+      >
+        <X size={17} aria-hidden="true"/>
+      </button>
+    </div>}
+    <div className={`notification-center ${role} relative z-[35] shrink-0`} ref={containerRef}>
     <button
       ref={triggerRef}
       type="button"
@@ -728,9 +1515,6 @@ export function NotificationCenter({ onSelect, role }: {
     >
       <NotificationBellIcon/>{unreadCount > 0 && <b className="absolute -top-0.5 -right-0.5 flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[#d4535b] px-1 text-[11px] font-bold text-white ring-2 ring-white">{unreadCount > 9 ? "9+" : unreadCount}</b>}
     </button>
-    {!open && error && <div className="notification-center-toast" role="alert">
-      <span>{error}</span><button type="button" aria-label="Dismiss notification error" onClick={() => setError("")}><X size={14}/></button>
-    </div>}
     {open && <section id="notification-center-panel" className="fixed left-3 right-3 top-[68px] z-40 flex max-h-[72vh] flex-col overflow-hidden rounded-[18px] border border-[#dfe9e2] bg-white shadow-xl md:absolute md:left-auto md:right-0 md:top-full md:mt-2 md:w-[380px]" role="dialog" aria-modal="false" aria-labelledby="notification-center-title">
       <header className="flex shrink-0 items-center justify-between gap-2 border-b border-[#eef2ef] px-4 py-3.5">
         <div className="min-w-0">
@@ -742,7 +1526,6 @@ export function NotificationCenter({ onSelect, role }: {
           <button type="button" className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-[10px] bg-neutral-100 text-neutral-600" aria-label="Close notifications" onClick={() => closePanel(true)}><X size={17}/></button>
         </div>
       </header>
-      {error && <p className="shrink-0 px-4 py-2 text-xs text-[#d4535b]" role="alert">{error}</p>}
       <div className="min-h-0 flex-1 divide-y divide-[#eef2ef] overflow-y-auto">
         {notifications.length ? notifications.map((notification) => {
           const isRead = Boolean(notification.isRead || notification.read || notification.readAt);
@@ -774,5 +1557,6 @@ export function NotificationCenter({ onSelect, role }: {
           : <button type="button" className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap text-[12px] font-semibold text-[#5b6b62] hover:text-[#d4535b] disabled:cursor-not-allowed disabled:opacity-45" disabled={!notifications.length || busy} onClick={() => setConfirmClear(true)}><Trash2 size={13}/>Clear all</button>}
       </footer>
     </section>}
-  </div>;
+    </div>
+  </>;
 }

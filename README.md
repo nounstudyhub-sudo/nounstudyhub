@@ -22,13 +22,12 @@ Switching from PostgreSQL does not copy existing records. Export/import any data
 | ------------------- | -------- | -------------------------------------------------------------------- |
 | `MONGODB_URI`       | Yes      | MongoDB connection string                                             |
 | `MONGODB_DB`        | No       | Database override when the URI omits `/database` (default `test`)    |
-| `GROQ_API_KEY` | No | Server-only Groq API key; first choice for AI requests |
-| `OPENROUTER_API_KEY` | No | Server-only OpenRouter API key; second choice for AI requests |
-| `GEMINI_API_KEY` | No | Server-only Google Gemini API key; final AI fallback |
-| `AI_PROVIDER_ORDER` | No | Comma-separated provider priority; omitted providers remain as later fallbacks |
-| `GROQ_MODEL` | No | Groq model override (default `openai/gpt-oss-120b`) |
-| `OPENROUTER_MODEL` | No | OpenRouter model override (default `meta-llama/llama-3.3-70b-instruct`) |
-| `GEMINI_MODEL` | No | Gemini model override (default `gemini-3.6-flash`) |
+| `GROQ_API_KEY` | No | Server-only key; first provider for admin and student AI |
+| `OPENROUTER_API_KEY` | No | Server-only key; second provider for admin and student AI |
+| `GEMINI_API_KEY` | No | Server-only key; final fallback and direct scanned-PDF/image provider |
+| `GROQ_MODEL` | No | Groq model override (default `llama-3.3-70b-versatile`) |
+| `OPENROUTER_MODEL` | No | OpenRouter model override; `:free` is enforced |
+| `GEMINI_MODEL` | No | Gemini model override (default `gemini-3.5-flash-lite`) |
 | `OPENROUTER_SITE_URL` | No | Public site URL sent for OpenRouter app attribution |
 | `AI_DAILY_LIMIT`    | No       | Authenticated user's shared daily AI request limit (default 100)     |
 | `SUPABASE_URL` | No | Supabase project URL for server-side admin operations |
@@ -100,7 +99,7 @@ Student legacy sessions remain database-backed; the separate admin console uses 
 
 ## AI API foundations
 
-The authenticated, server-only AI routes are `/api/ai/explain`, `/api/ai/chat`, `/api/ai/performance`, and `/api/ai/practice`. They share an atomic per-user UTC-day limit stored in MongoDB; unauthenticated requests are rejected before usage is read or incremented. AI requests use Groq, OpenRouter, and Gemini in that order by default; `AI_PROVIDER_ORDER` can change priority without removing omitted providers from fallback. Set one or more provider keys in the server environment only. Each provider has a 25-second timeout, retries once for HTTP 429/5xx, and falls through to the next provider on request or response-validation failures. Model IDs can be overridden with the provider-specific model variables above. `OPENROUTER_SITE_URL` optionally sets the public site URL for OpenRouter attribution. Chat accepts JPEG, PNG, WebP, or GIF images up to 3 MB. AI practice attempt records include provider attribution and safe provider-attempt metadata. Admin-only provider diagnostics are available through `/api/admin/ai-health`. Admins can submit a PDF to `/api/admin/convert-pdf` as multipart form data in the `file` field; extracted text is processed in 6,000-character chunks.
+The authenticated, server-only AI routes are `/api/ai/explain`, `/api/ai/chat`, `/api/ai/performance`, and `/api/ai/practice`. They share an atomic per-user UTC-day limit stored in MongoDB; unauthenticated requests are rejected before usage is read or incremented. Admin and student text generation use the same fixed Groq → OpenRouter → Gemini waterfall, skipping providers with missing keys and falling through on errors. OpenRouter model IDs are forced to use the `:free` variant. Raw PDFs and images are routed directly to Gemini; admin PDF text extraction sends extracted text through the waterfall in chunks under 15,000 characters. Gemini uses `gemini-3.5-flash-lite` by default, retries HTTP 429/503 with 1s, 2s, and 4s exponential delays, then falls back to `gemini-3.8-flash`. Exhausted text-generation failures are reported as `Groq: ... | OpenRouter: ... | Gemini: ...` and create a throttled admin notification. Set one or more provider keys in the server environment only. Providers use a 25-second request timeout. Model IDs can be overridden with the provider-specific model variables above. `OPENROUTER_SITE_URL` optionally sets the public URL for OpenRouter attribution. Gemini requests use the official `@google/genai` SDK; media over 20 MB is uploaded through the Gemini Files API. Chat accepts JPEG, PNG, WebP, or GIF images up to 3 MB. AI practice attempt records include provider attribution and safe provider-attempt metadata. Admin-only provider diagnostics are available through `/api/admin/ai-health`. Admins can submit a PDF to `/api/admin/convert-pdf` as multipart form data in the `file` field; extracted text is processed in 6,000-character chunks.
 
 ## Scripts
 

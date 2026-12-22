@@ -54,11 +54,11 @@ export async function POST(request: Request) {
     const course = await Course.findById(courseId).select("code title").lean();
     if (!course) return Response.json({ error: "Course not found." }, { status: 404 });
 
-    const messages = body.messages.slice(-20).flatMap((item): ChatMessage[] => {
+    const messages = body.messages.slice(-8).flatMap((item): ChatMessage[] => {
       if (!item || typeof item !== "object") return [];
       const entry = item as Record<string, unknown>;
       if (entry.role !== "user" && entry.role !== "assistant") return [];
-      const content = aiText(entry.content, 3000);
+      const content = aiText(entry.content, 1000);
       return content ? [{ role: entry.role, content }] : [];
     });
     if (!messages.length || messages[messages.length - 1].role !== "user") {
@@ -77,10 +77,11 @@ export async function POST(request: Request) {
       return `${moduleTitle} — ${aiText(summary.title, 180)}: ${aiText(summary.content, 2500)}`;
     });
     const materialsContext = courseMaterials.length
-      ? `Stored course materials:\n<course_materials>\n${courseMaterials.join("\n\n")}\n</course_materials>`
+      ? `Stored course materials:\n<course_materials>\n${courseMaterials.join("\n\n").slice(0, 5000)}\n</course_materials>`
       : "No course-specific NOUN notes or materials are currently stored for this course. If the student asks for course-specific facts, say clearly that specific NOUN material is unavailable; do not invent course notes or claim a general explanation comes from NOUN materials. You may offer clearly-labeled general background.";
     const result = await generateAiResponse({
       feature: "chat",
+      courseCode: course.code,
       maxOutputTokens: 1200,
       image,
       prompt: [

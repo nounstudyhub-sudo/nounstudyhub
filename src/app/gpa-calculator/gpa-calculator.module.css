@@ -142,3 +142,10 @@
   .page { min-height: calc(100vh - 160px); }
   .page::before { width: 100vw; top: -28px; }
 }
+
+@media (min-width: 721px) {
+  .page {
+    max-width: none;
+    margin: 0;
+  }
+}

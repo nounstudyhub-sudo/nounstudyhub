@@ -21,6 +21,8 @@
 .course-card-download-btn.sign-in-to-download .course-card-download-label { gap:4px; font-size:11px; }
 .course-card-download-btn.course-card-summary.available { border:1.5px solid #0f8d5d; background:#fff; color:#0f8d5d; }
 .course-card-download-btn.course-card-summary.available:hover { background:#f0f8f2; color:#0f8d5d; }
+.course-card-download-btn.public-course-card-download-btn.unavailable,
+.course-card-download-btn.public-course-card-download-btn.unavailable:hover { border-color:#e1e9e4; background:#f8faf9; color:#8a9991; }
 .course-card-download-btn:focus-visible { outline:2px solid #0f8d5d; outline-offset:2px; }
 .course-card-download-btn.unavailable { flex-direction:column; gap:0; border:1px solid #e3e9e5; background:#f3f6f4; color:#9aa89f; box-shadow:none; cursor:not-allowed; opacity:1; }
 .course-card-download-btn.unavailable:hover { border-color:#e3e9e5; background:#f3f6f4; color:#9aa89f; }

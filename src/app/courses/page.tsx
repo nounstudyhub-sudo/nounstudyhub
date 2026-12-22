@@ -126,7 +126,7 @@ function CoursesPageContent({ initialQuery }: { initialQuery: string }) {
                 </div>
                 <StudyMaterialActions course={course} variant="course-card" />
                 <div className="course-card-actions">
-                  <Link className="button button-secondary" href={`/courses/${encodeURIComponent(course.code)}`}>
+                  <Link className="button button-secondary" href="/signup">
                     View Course <span aria-hidden="true">→</span>
                   </Link>
                 </div>

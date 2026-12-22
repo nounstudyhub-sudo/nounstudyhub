@@ -11,6 +11,8 @@ const indexes = {
     [{ matriculationNumber: 1 }, { unique: true, name: "users_matriculation_unique" }],
     [{ email: 1 }, { unique: true, sparse: true, name: "users_email_unique" }],
     [{ supabaseUserId: 1 }, { unique: true, sparse: true, name: "users_supabase_id_unique" }],
+    [{ role: 1, createdAt: -1, _id: -1 }, { name: "users_role_created_id" }],
+    [{ createdAt: -1, _id: -1 }, { name: "users_created_id" }],
   ],
   sessions: [
     [{ token: 1 }, { unique: true, name: "sessions_token_unique" }],
@@ -27,6 +29,7 @@ const indexes = {
   questions: [[{ courseId: 1 }, { name: "questions_course" }], [{ bankId: 1 }, { name: "questions_bank" }]],
   mockAttempts: [
     [{ userId: 1, startedAt: -1 }, { name: "attempts_user_started" }],
+    [{ userId: 1, submittedAt: -1 }, { name: "attempts_user_submitted" }],
     [{ courseId: 1 }, { name: "attempts_course" }],
     [{ expiresAt: 1 }, { expireAfterSeconds: 0, name: "mock_attempt_expiry_ttl" }],
   ],
@@ -60,6 +63,7 @@ const indexes = {
     [{ courseId: 1 }, { unique: true, name: "ai_summary_jobs_course_unique" }],
     [{ status: 1, updatedAt: 1 }, { name: "ai_summary_jobs_status_updated" }],
   ],
+  adminAudits: [[{ createdAt: -1 }, { name: "admin_audit_created" }]],
   semester_results: [[{ user_id: 1, created_at: -1 }, { name: "semester_results_user_created" }]],
 };
 

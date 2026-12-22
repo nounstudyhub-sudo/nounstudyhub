@@ -10,9 +10,12 @@ import { StudentStudyMaterialsPanel, type CourseStudyMaterials } from "./study-m
 import GpaCalculator from "./gpa-calculator/gpa-calculator";
 import DashboardCourseSearch, { normalizeCourseSearchText } from "./dashboard-course-search";
 import LeaderboardRankPopup from "./leaderboard-rank-popup";
+import MockSession from "./mock-session";
+import MockSetup from "./mock-setup";
 import CourseSearchEmptyState from "./course-search-empty-state";
 import { getSafeStudentRedirect } from "@/lib/auth/redirect";
 import { getStudentViewFromLocation, getStudentViewHref } from "@/lib/student-view-routing";
+import type { StudentCourseOverview } from "@/lib/student-course-overview-types";
 import {
   ArrowRight,
   Bookmark,
@@ -22,21 +25,33 @@ import {
   ChartNoAxesCombined,
   ClipboardList,
   CalendarDays,
+  FilePlus2,
+  Compass,
+  Heart,
   Eye,
   EyeOff,
   LayoutDashboard,
   MessageSquarePlus,
+  Search,
+  SlidersHorizontal,
+  ChevronDown,
+  ListChecks,
+  Play,
+  RotateCcw,
   Trophy,
   UserRound,
+  X,
 } from "lucide-react";
 import type { LeaderboardPeriod } from "@/lib/leaderboard-period";
 import { getLeaderboardPeriodFromUrl, getServerLeaderboardPeriod, subscribeToLeaderboardPeriod, updateLeaderboardPeriodUrl } from "@/lib/leaderboard-period-client";
 import SiteFooter from "./site-footer";
 import landingHeroStyles from "./landing-hero.module.css";
+import savedStyles from "./saved-courses.module.css";
+import courseLibraryStyles from "./course-library.module.css";
 
 type User = { id: string; username: string; matriculationNumber: string; phoneNumber: string | null; email?: string | null; emailVerified?: boolean; role: string; isActive: boolean; createdAt: string };
-type Course = CourseStudyMaterials & { id: string; code: string; title: string; description: string; questionCount: number; moduleCount?: number; favorite?: boolean };
-type Attempt = { attempt: { id: string; type?: "PAST_QUESTION" | "AI_PRACTICE"; totalQuestions: number; correctAnswers: number; unanswered?: number; percentage: number; startedAt: string; timeUsed: number }; course: Course };
+type Course = CourseStudyMaterials & { id: string; code: string; title: string; description: string; questionCount: number; moduleCount?: number; favorite?: boolean; savedAt?: string; createdAt?: string; viewedModuleIds?: string[]; viewedUnitIds?: string[]; mcqAvailable?: number; fbqAvailable?: number; mixedAvailable?: number };
+type Attempt = { attempt: { id: string; type?: "PAST_QUESTION" | "AI_PRACTICE"; courseId?: string; totalQuestions: number; correctAnswers: number; unanswered?: number; percentage: number; startedAt: string; timeUsed: number }; course: Course };
 type MockQuestion = { id: string; position: number; questionType: "MCQ" | "FBQ" | "TF"; question: string; year?: string | number | null; options?: Partial<Record<"A" | "B" | "C" | "D", string | null>> };
 type LeaderboardRow = { id: string; rank: number; username: string; shared: number; average: number; attempts: number };
 type LeaderboardData = { period: LeaderboardPeriod; range: { start: string; end: string; label: string }; rows: LeaderboardRow[]; forming: boolean; groupSize: number; bestShared: number; me: { username: string; average: number; attempts: number; rank: number | null; rankChange: number | null; courses: number; shared: number } };
@@ -348,7 +363,7 @@ function FavoriteToggle({ active, onToggle, className = "", children }: { active
   return <button type="button" className={`${className} ${active ? "selected" : ""}`} disabled={saving} aria-busy={saving} aria-label={active ? "Remove saved course" : "Save course"} onClick={toggle}>{saving ? "…" : children ?? <Icon name="heart"/>}</button>;
 }
 
-function CourseCard({ course, onOpen, onMock, favorite, onFavorite }: { course: Course; onOpen: () => void; onMock: () => void; favorite?: boolean; onFavorite?: () => void | Promise<void> }) {
+function CourseCard({ course, onOpen, onMock, favorite, onFavorite, courseHref }: { course: Course; onOpen: () => void; onMock: () => void; favorite?: boolean; onFavorite?: () => void | Promise<void>; courseHref?: string }) {
   const description = course.description?.trim();
   return <article className={`course-card student-course-card${description ? " has-description" : ""}`}>
     <div className="course-card-top">
@@ -363,8 +378,102 @@ function CourseCard({ course, onOpen, onMock, favorite, onFavorite }: { course: 
       <span><Icon name="clock"/> {course.moduleCount ?? 0} modules</span>
     </div>
     <div className="course-card-actions">
-      <Button variant="secondary" onClick={onOpen}>View course <Icon name="arrow"/></Button>
+      {courseHref
+        ? <Link className="button button-secondary" href={courseHref} prefetch>View course <Icon name="arrow"/></Link>
+        : <Button variant="secondary" onClick={onOpen}>View course <Icon name="arrow"/></Button>}
       <button className="text-button" onClick={onMock}>Attempt mock</button>
+    </div>
+  </article>;
+}
+
+function StudyCourseCard({
+  course,
+  favorite,
+  onCourse,
+  onMock,
+  onToggleSave,
+  lastMock,
+  removing = false,
+  busy = false,
+  courseHref,
+}: {
+  course: Course;
+  favorite: boolean;
+  onCourse: () => void;
+  courseHref?: string;
+  onMock: () => void;
+  onToggleSave?: () => boolean | void | Promise<boolean | void>;
+  lastMock?: number;
+  removing?: boolean;
+  busy?: boolean;
+}) {
+  const [saving, setSaving] = useState(false);
+  const moduleCount = course.moduleCount ?? 0;
+  const viewedModules = course.viewedModuleIds?.length ?? 0;
+  const viewedUnits = course.viewedUnitIds?.length ?? 0;
+  const hasProgress = viewedModules > 0 || viewedUnits > 0;
+  const progressPercent = moduleCount
+    ? Math.min(100, Math.round((viewedModules / moduleCount) * 100))
+    : viewedUnits ? 100 : 0;
+
+  async function toggleSave() {
+    if (!onToggleSave || saving || removing) return;
+    setSaving(true);
+    try {
+      await onToggleSave();
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return <article className={`${savedStyles.card}${removing ? ` ${savedStyles.removing}` : ""}`}>
+    <div className={savedStyles.cardTop}>
+      <span className={savedStyles.letterTile}>{course.code.slice(0, 1)}</span>
+      <div className={savedStyles.courseHeading}>
+        <span className={savedStyles.courseCode}>{course.code}</span>
+        <h2>{course.title}</h2>
+      </div>
+      {onToggleSave && <button
+        type="button"
+        className={`${savedStyles.savedPill} ${favorite ? "" : savedStyles.savePillNotSaved}`}
+        aria-pressed={favorite}
+        aria-label={favorite ? `Remove ${course.code} from saved courses` : `Save ${course.code}`}
+        disabled={saving || removing || busy}
+        onClick={() => void toggleSave()}
+      >
+        <Heart size={14} fill={favorite ? "currentColor" : "none"} aria-hidden="true" />
+        <span>{saving ? (favorite ? "Removing…" : "Saving…") : favorite ? "Saved" : "Save"}</span>
+      </button>}
+    </div>
+    <div className={savedStyles.stats}>
+      {course.questionCount > 0
+        ? <span><ListChecks size={14} aria-hidden="true" />{course.questionCount.toLocaleString("en-US")} question{course.questionCount === 1 ? "" : "s"}</span>
+        : <span className={savedStyles.noQuestions}>No questions yet</span>}
+      {moduleCount > 0 && <span><BookOpen size={14} aria-hidden="true" />{moduleCount.toLocaleString("en-US")} module{moduleCount === 1 ? "" : "s"}</span>}
+      {lastMock !== undefined && <span className={savedStyles.lastMock}><Trophy size={14} aria-hidden="true" />Last mock {lastMock}%</span>}
+    </div>
+    {hasProgress && <div className={savedStyles.progress}>
+      <div className={savedStyles.progressLabel}>
+        <span>Your progress</span>
+        <small>{viewedModules > 0
+          ? `${viewedModules.toLocaleString("en-US")} of ${moduleCount.toLocaleString("en-US")} module${moduleCount === 1 ? "" : "s"} opened`
+          : `${viewedUnits.toLocaleString("en-US")} unit${viewedUnits === 1 ? "" : "s"} opened`}</small>
+      </div>
+      <div className={savedStyles.progressTrack} aria-label={`${progressPercent}% progress`}><span style={{ width: `${progressPercent}%` }} /></div>
+    </div>}
+    <div className={savedStyles.actions}>
+      {courseHref
+        ? <Link className={savedStyles.secondaryAction} href={courseHref} prefetch>View course <ArrowRight size={15} aria-hidden="true" /></Link>
+        : <button type="button" className={savedStyles.secondaryAction} onClick={onCourse}>View course <ArrowRight size={15} aria-hidden="true" /></button>}
+      <button
+        type="button"
+        className={`${savedStyles.primaryAction}${course.questionCount < 1 ? ` ${savedStyles.disabledAction}` : ""}`}
+        onClick={onMock}
+        disabled={course.questionCount < 1}
+        aria-disabled={course.questionCount < 1}
+      >
+        <Play size={14} aria-hidden="true" />Attempt mock
+      </button>
     </div>
   </article>;
 }
@@ -413,33 +522,366 @@ function CourseLibrary({ courses, onCourse, onMock, favorites, onFavorite, loadi
       {searchFocused && query.trim() && <div className="autocomplete library-autocomplete" role="listbox" aria-label="Matching courses">{filtered.slice(0, 8).map((course) => <button type="button" role="option" aria-selected={false} key={course.id} onMouseDown={(event) => event.preventDefault()} onClick={() => { setSearchFocused(false); onCourse(course); }}><span className="mini-course-icon">{course.code[0]}</span><span><strong>{course.code}</strong><small>{course.title}</small></span><Icon name="arrow"/></button>)}{!filtered.length && <div className="autocomplete-empty">No results found</div>}</div>}
     </div>
     {error ? <div className="form-error" role="alert">{error}</div> : loading ? <div className="loading-state" role="status"><span className="loader"/> Loading courses…</div> : <>
-      <div className="card-grid library-grid">{filtered.map((course) => <CourseCard key={course.id} course={course} onOpen={() => onCourse(course)} onMock={() => onMock(course)} favorite={favorites.some((favorite) => favorite.id === course.id)} onFavorite={() => onFavorite(course)}/>)}</div>
+      <div className="card-grid library-grid">{filtered.map((course) => <CourseCard key={course.id} course={course} onOpen={() => onCourse(course)} onMock={() => onMock(course)} favorite={favorites.some((favorite) => favorite.id === course.id)} onFavorite={() => onFavorite(course)} courseHref={`/courses/${encodeURIComponent(course.id)}`}/>)}</div>
       {filtered.length === 0 && <CourseSearchEmptyState searchQuery={query}/>}
     </>}
   </div>;
 }
 
-function SavedCourses({ favorites, onCourse, onMock, onFavorite, onBrowse }: { favorites: Course[]; onCourse: (course: Course) => void; onMock: (course: Course) => void; onFavorite: (course: Course) => void | Promise<void>; onBrowse: () => void }) {
-  return <div className="saved-page">
-    <PageHeading eyebrow="STUDY SPACE" title="Saved courses" text="Everything you bookmarked, ready for your next focused session." action={<Button variant="secondary" onClick={onBrowse}><Icon name="book"/> Browse all courses</Button>}/>
-    {favorites.length ? <div className="saved-grid">{favorites.map((course) => <article className="saved-card" key={course.id}>
-      <span className="saved-card-icon">{course.code.slice(0, 1)}</span>
-      <div className="saved-card-body">
-        <div className="course-code">{course.code}</div>
-        <h3>{course.title}</h3>
-        <p>{course.description}</p>
-        <div className="course-card-meta"><span><Icon name="book"/> {course.questionCount} questions</span><span><Icon name="clock"/> {course.moduleCount ?? 0} modules</span></div>
+function StudentCourseLibrary({
+  courses,
+  favorites,
+  onCourse,
+  onMock,
+  onFavorite,
+  loading,
+  error,
+  initialQuery = "",
+  onRetry,
+}: {
+  courses: Course[];
+  favorites: Course[];
+  onCourse: (course: Course) => void;
+  onMock: (course: Course) => void;
+  onFavorite: (course: Course) => boolean | void | Promise<boolean | void>;
+  loading: boolean;
+  error: string;
+  initialQuery?: string;
+  onRetry: () => void | Promise<void>;
+}) {
+  const [query, setQuery] = useState(initialQuery);
+  const [filter, setFilter] = useState<"all" | "saved" | "questions">("all");
+  const [sort, setSort] = useState<"az" | "questions" | "recent">("az");
+  const [sortOpen, setSortOpen] = useState(false);
+  const [pendingSaves, setPendingSaves] = useState<Set<string>>(() => new Set());
+  const [toast, setToast] = useState("");
+  const normalizedQuery = normalizeCourseSearchText(query);
+  const savedIds = useMemo(() => new Set(favorites.map((course) => course.id)), [favorites]);
+  const savedCount = favorites.length;
+  const questionCount = courses.filter((course) => course.questionCount > 0).length;
+  const hasCreatedDates = courses.some((course) => Boolean(course.createdAt));
+  const sortLabel = sort === "questions" ? "Most questions" : sort === "recent" ? "Recently added" : "A–Z";
+
+  const filteredCourses = useMemo(() => {
+    const matches = courses.filter((course) => {
+      if (filter === "saved" && !savedIds.has(course.id)) return false;
+      if (filter === "questions" && course.questionCount < 1) return false;
+      return normalizeCourseSearchText(`${course.code} ${course.title}`).includes(normalizedQuery);
+    });
+    const byTitle = (first: Course, second: Course) =>
+      `${first.title} ${first.code}`.localeCompare(`${second.title} ${second.code}`, undefined, { sensitivity: "base" });
+    if (sort === "questions") {
+      return matches.sort((first, second) => second.questionCount - first.questionCount || byTitle(first, second));
+    }
+    if (sort === "recent" && hasCreatedDates) {
+      return matches.sort((first, second) =>
+        (Date.parse(second.createdAt ?? "") || 0) - (Date.parse(first.createdAt ?? "") || 0) || byTitle(first, second),
+      );
+    }
+    return matches.sort(byTitle);
+  }, [courses, filter, hasCreatedDates, normalizedQuery, savedIds, sort]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(""), 3200);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  async function toggleSave(course: Course) {
+    if (pendingSaves.has(course.id)) return;
+    setPendingSaves((current) => new Set(current).add(course.id));
+    try {
+      const succeeded = await onFavorite(course);
+      setToast(succeeded === false
+        ? "Could not update saved course. Please try again."
+        : savedIds.has(course.id) ? "Removed from saved courses" : "Saved");
+    } catch {
+      setToast("Could not update saved course. Please try again.");
+    } finally {
+      setPendingSaves((current) => {
+        const next = new Set(current);
+        next.delete(course.id);
+        return next;
+      });
+    }
+  }
+
+  const requestHref = getStudentViewHref("requests") ?? "/dashboard?view=requests";
+  return <div className={courseLibraryStyles.page}>
+    <header className={courseLibraryStyles.header}>
+      <div className={courseLibraryStyles.eyebrow}>YOUR STUDY LIBRARY</div>
+      <h1>All courses</h1>
+      <p>Find your next focus area and start learning at your pace.</p>
+    </header>
+
+    <div className={courseLibraryStyles.toolbar}>
+      <div className={courseLibraryStyles.search}>
+        <Search size={18} aria-hidden="true" />
+        <label className={courseLibraryStyles.visuallyHidden} htmlFor="all-course-search">Search by code or title</label>
+        <input
+          id="all-course-search"
+          type="search"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Search by code or title"
+        />
+        {query && <button type="button" onClick={() => setQuery("")} aria-label="Clear search"><X size={16} aria-hidden="true" /></button>}
       </div>
-      <div className="saved-card-actions">
-        <Button variant="secondary" onClick={() => onCourse(course)}>View course <Icon name="arrow"/></Button>
-        <button className="text-button" onClick={() => onMock(course)}>Attempt mock</button>
-        <FavoriteToggle className="text-button remove" active onToggle={() => onFavorite(course)}><Icon name="heart"/> Remove</FavoriteToggle>
+      <div className={courseLibraryStyles.sortWrap}>
+        <button type="button" className={courseLibraryStyles.sortButton} aria-haspopup="menu" aria-expanded={sortOpen} onClick={() => setSortOpen((open) => !open)}>
+          <SlidersHorizontal size={16} aria-hidden="true" /><span>{sortLabel}</span><ChevronDown size={15} aria-hidden="true" />
+        </button>
+        {sortOpen && <div className={courseLibraryStyles.sortMenu} role="menu" aria-label="Sort courses">
+          {([
+            ["az", "A to Z"],
+            ["questions", "Most questions"],
+            ...(hasCreatedDates ? [["recent", "Recently added"] as const] : []),
+          ] as const).map(([value, label]) => <button
+            type="button"
+            role="menuitemradio"
+            aria-checked={sort === value}
+            className={sort === value ? courseLibraryStyles.sortActive : ""}
+            key={value}
+            onClick={() => { setSort(value); setSortOpen(false); }}
+          >{label}</button>)}
+        </div>}
       </div>
-    </article>)}</div> : <EmptyState title="No saved courses yet" text="Tap the heart on any course to keep it in your study space."/>}
+    </div>
+
+    <div className={courseLibraryStyles.filters} role="group" aria-label="Filter courses" aria-live="polite">
+      {([
+        ["all", "All", courses.length],
+        ["saved", "Saved", savedCount],
+        ["questions", "With questions", questionCount],
+      ] as const).map(([value, label, count]) => <button
+        type="button"
+        key={value}
+        aria-pressed={filter === value}
+        onClick={() => setFilter(value)}
+      ><span>{label} {count.toLocaleString("en-US")}</span></button>)}
+    </div>
+
+    <p className={courseLibraryStyles.resultCount} aria-live="polite" aria-atomic="true">
+      {filteredCourses.length.toLocaleString("en-US")} course{filteredCourses.length === 1 ? "" : "s"}
+    </p>
+
+    {loading ? <div className={savedStyles.grid} role="status" aria-label="Loading courses">
+      {Array.from({ length: 4 }, (_, index) => <div className={savedStyles.skeletonCard} key={index}><span /><span /><span /><i /></div>)}
+    </div> : error ? <div className={savedStyles.errorState} role="alert">
+      <p>{error}</p><button type="button" onClick={() => void onRetry()}><RotateCcw size={14} aria-hidden="true" />Retry</button>
+    </div> : <>
+      {filteredCourses.length > 0 ? <div className={savedStyles.grid}>
+        {filteredCourses.map((course) => <StudyCourseCard
+          key={course.id}
+          course={course}
+          favorite={savedIds.has(course.id)}
+          onCourse={() => onCourse(course)}
+          onMock={() => onMock(course)}
+          onToggleSave={() => toggleSave(course)}
+        />)}
+      </div> : <div className={courseLibraryStyles.emptyState}>
+        {filter === "saved" && savedCount === 0 && !query.trim()
+          ? <><Heart size={23} aria-hidden="true" /><h2>You haven&apos;t saved any courses yet</h2><button type="button" onClick={() => setFilter("all")}>View all courses <ArrowRight size={14} aria-hidden="true" /></button></>
+          : filter === "questions" && questionCount === 0 && !query.trim()
+            ? <><ListChecks size={23} aria-hidden="true" /><h2>No courses with questions yet</h2></>
+            : <><Search size={23} aria-hidden="true" /><h2>No courses match your search</h2><button type="button" onClick={() => setQuery("")}><X size={14} aria-hidden="true" />Clear search</button></>}
+      </div>}
+      <aside className={courseLibraryStyles.requestCard}>
+        <span className={courseLibraryStyles.requestIcon}><FilePlus2 size={20} aria-hidden="true" /></span>
+        <div><strong>Can&apos;t find your course?</strong><p>Tell us the code and title and we&apos;ll review it.</p></div>
+        <Link href={requestHref}>Request <ArrowRight size={14} aria-hidden="true" /></Link>
+      </aside>
+    </>}
+
+    <div className={savedStyles.toast} role="status" aria-live="polite" aria-atomic="true">{toast}</div>
   </div>;
 }
 
-function Setup({ course, onBack, onStart }: { course: Course; onBack: () => void; onStart: (count: number, minutes: number, questionType: "MCQ" | "FBQ" | "MIXED") => void }) {
+function SavedCourses({
+  favorites,
+  onCourse,
+  onMock,
+  onFavorite,
+  onBrowse,
+  loading = false,
+  error = "",
+  onRetry,
+}: {
+  favorites: Course[];
+  onCourse: (course: Course) => void;
+  onMock: (course: Course) => void;
+  onFavorite: (course: Course, restoreIndex?: number) => boolean | Promise<boolean>;
+  onBrowse: () => void;
+  loading?: boolean;
+  error?: string;
+  onRetry?: () => void | Promise<void>;
+}) {
+  const [query, setQuery] = useState("");
+  const [sort, setSort] = useState<"recent" | "az" | "questions">("recent");
+  const [sortOpen, setSortOpen] = useState(false);
+  const [removingId, setRemovingId] = useState("");
+  const [undoCourse, setUndoCourse] = useState<{ course: Course; index: number } | null>(null);
+  const [toast, setToast] = useState("");
+  const [mockScores, setMockScores] = useState<Record<string, number>>({});
+  const undoTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    requestJson<{ attempts: Attempt[] }>("/api/mock/history", { cache: "no-store" })
+      .then((data) => {
+        if (!active) return;
+        const scores: Record<string, number> = {};
+        for (const item of data.attempts) {
+          const courseId = item.attempt.courseId ?? item.course.id;
+          if (courseId && scores[courseId] === undefined) scores[courseId] = item.attempt.percentage;
+        }
+        setMockScores(scores);
+      })
+      .catch(() => {
+        if (active) setMockScores({});
+      });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(""), 5000);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  useEffect(() => () => {
+    if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
+  }, []);
+
+  const normalizedQuery = normalizeCourseSearchText(query);
+  const filtered = useMemo(() => {
+    const matches = favorites.filter((course) =>
+      normalizeCourseSearchText(`${course.code} ${course.title}`).includes(normalizedQuery),
+    );
+    if (sort === "az") return [...matches].sort((first, second) => `${first.code} ${first.title}`.localeCompare(`${second.code} ${second.title}`, undefined, { sensitivity: "base" }));
+    if (sort === "questions") return [...matches].sort((first, second) => (second.questionCount ?? 0) - (first.questionCount ?? 0));
+    return [...matches].sort((first, second) => {
+      const firstTime = first.savedAt ? new Date(first.savedAt).getTime() : 0;
+      const secondTime = second.savedAt ? new Date(second.savedAt).getTime() : 0;
+      if (firstTime && secondTime) return secondTime - firstTime;
+      return favorites.indexOf(second) - favorites.indexOf(first);
+    });
+  }, [favorites, normalizedQuery, sort]);
+
+  const sortLabel = sort === "az" ? "A to Z" : sort === "questions" ? "Most questions" : "Recent";
+
+  async function removeCourse(course: Course) {
+    if (removingId) return;
+    const index = favorites.findIndex((item) => item.id === course.id);
+    setRemovingId(course.id);
+    await new Promise((resolve) => window.setTimeout(resolve, 180));
+    try {
+      const success = await onFavorite(course);
+      if (success === false) {
+        setRemovingId("");
+        setToast("Could not remove the course. Please try again.");
+        return;
+      }
+      setRemovingId("");
+      setUndoCourse({ course, index });
+      setToast("Removed from saved courses");
+      if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
+      undoTimerRef.current = window.setTimeout(() => setUndoCourse(null), 5000);
+    } catch {
+      setRemovingId("");
+      setToast("Could not remove the course. Please try again.");
+    }
+  }
+
+  async function undoRemove() {
+    if (!undoCourse) return;
+    if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
+    const { course, index } = undoCourse;
+    setUndoCourse(null);
+    try {
+      const success = await onFavorite(course, index);
+      if (success === false) throw new Error("Could not restore saved course.");
+      setToast("Course restored");
+    } catch {
+      setToast("Could not restore the course.");
+    }
+  }
+
+  return <div className={savedStyles.page}>
+    <header className={savedStyles.header}>
+      <div className={savedStyles.headerTop}>
+        <div>
+          <div className={savedStyles.eyebrow}>STUDY SPACE</div>
+          <div className={savedStyles.titleRow}><h1>Saved courses</h1><span className={savedStyles.countPill} aria-live="polite" aria-label={`${favorites.length} saved courses`}>{favorites.length}</span></div>
+          <p>Everything you bookmarked, ready for your next focused session.</p>
+        </div>
+        <button type="button" className={savedStyles.browsePill} onClick={onBrowse}>
+          <Compass size={16} aria-hidden="true" /><span>Browse all courses</span><ArrowRight size={14} aria-hidden="true" />
+        </button>
+      </div>
+    </header>
+
+    {favorites.length > 0 && !loading && !error && <div className={savedStyles.toolbar}>
+      <label className={savedStyles.searchWrap}>
+        <Search size={18} aria-hidden="true" />
+        <span className={savedStyles.visuallyHidden}>Search saved courses</span>
+        <input
+          type="search"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Search saved courses"
+          aria-label="Search saved courses"
+        />
+        {query && <button type="button" className={savedStyles.clearSearch} onClick={() => setQuery("")} aria-label="Clear search"><X size={16} aria-hidden="true" /></button>}
+      </label>
+      <div className={savedStyles.sortWrap}>
+        <button type="button" className={savedStyles.sortButton} aria-label={`Sort saved courses: ${sortLabel}`} aria-haspopup="menu" aria-expanded={sortOpen} onClick={() => setSortOpen((open) => !open)}>
+          <SlidersHorizontal size={16} aria-hidden="true" /><span>{sortLabel}</span><ChevronDown size={15} aria-hidden="true" />
+        </button>
+        {sortOpen && <div className={savedStyles.sortMenu} role="menu" aria-label="Sort saved courses">
+          {([["recent", "Recently saved"], ["az", "A to Z"], ["questions", "Most questions"]] as const).map(([value, label]) =>
+            <button type="button" role="menuitemradio" aria-checked={sort === value} className={sort === value ? savedStyles.sortActive : ""} key={value} onClick={() => { setSort(value); setSortOpen(false); }}>{label}</button>,
+          )}
+        </div>}
+      </div>
+    </div>}
+
+    {error ? <div className={savedStyles.errorState} role="alert">
+      <p>{error}</p><button type="button" onClick={() => void onRetry?.()}>Retry</button>
+    </div> : loading ? <div className={savedStyles.grid} role="status" aria-label="Loading saved courses">
+      {Array.from({ length: 3 }, (_, index) => <div className={savedStyles.skeletonCard} key={index}><span /><span /><span /><i /></div>)}
+    </div> : !favorites.length ? <div className={savedStyles.emptyState}>
+      <span className={savedStyles.emptyHeart}><Heart size={25} fill="#c0444c" aria-hidden="true" /></span>
+      <h2>No saved courses yet</h2>
+      <p>Tap the heart on any course to keep it here for quick access.</p>
+      <button type="button" className={savedStyles.emptyBrowse} onClick={onBrowse}><Compass size={17} aria-hidden="true" />Browse all courses</button>
+    </div> : normalizedQuery && filtered.length === 0 ? <div className={savedStyles.emptyState}>
+      <Search size={24} aria-hidden="true" />
+      <h2>No saved courses match your search</h2>
+      <button type="button" className={savedStyles.clearLink} onClick={() => setQuery("")}>Clear search</button>
+    </div> : <div className={savedStyles.grid}>
+      {filtered.map((course) => <StudyCourseCard
+        key={course.id}
+        course={course}
+        favorite
+        onCourse={() => onCourse(course)}
+        courseHref={`/courses/${encodeURIComponent(course.id)}`}
+        onMock={() => onMock(course)}
+        onToggleSave={() => removeCourse(course)}
+        lastMock={mockScores[course.id]}
+        removing={removingId === course.id}
+        busy={Boolean(removingId)}
+      />)}
+    </div>}
+
+    <div className={savedStyles.toast} role="status" aria-live="polite" aria-atomic="true">
+      {undoCourse && toast === "Removed from saved courses" ? <><span>{toast}</span><button type="button" onClick={() => void undoRemove()}>Undo</button></>
+        : toast ? <span>{toast}</span> : null}
+    </div>
+  </div>;
+}
+
+function LegacySetup({ course, onBack, onStart }: { course: Course; onBack: () => void; onStart: (count: number, minutes: number, questionType: "MCQ" | "FBQ" | "MIXED") => void }) {
   const available = Math.max(1, course.questionCount);
   const [countText, setCountText] = useState(String(Math.min(20, available)));
   const [minText, setMinText] = useState("20");
@@ -797,8 +1239,6 @@ function ResultView({ course, attemptId, result, attemptType, onReview, onBack }
 
 function History({ onOpen }: { onOpen: (item: Attempt) => void }) { const [query, setQuery] = useState(""); const filtered = sampleAttempts.filter((a) => `${a.course.code} ${a.course.title}`.toLowerCase().includes(query.toLowerCase())); return <div><PageHeading eyebrow="YOUR PRACTICE JOURNEY" title="Mock history" text="Review every attempt and see how your confidence is building."/><div className="history-toolbar"><SearchField value={query} onChange={setQuery} placeholder="Search course history"/><button className="filter-button"><Icon name="filter"/> All courses <Icon name="chevron"/></button></div><div className="history-card"><div className="history-head"><span>Course</span><span>Date attempted</span><span>Result</span><span/></div>{filtered.map((item) => <button className="history-row" key={item.attempt.id} onClick={() => onOpen(item)}><span className="history-course"><i className={`course-icon-small ${item.course.code === "ECO231" ? "blue" : "purple"}`}>{item.course.code[0]}</i><span><strong>{item.course.code}</strong><small>{item.course.title}</small></span></span><span>{new Date(item.attempt.startedAt).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })}</span><span className="history-result"><strong>{item.attempt.correctAnswers}/{item.attempt.totalQuestions}</strong><small>{item.attempt.percentage}% score</small></span><Icon name="arrow"/></button>)}</div></div>; }
 
-function Requests({ onBack }: { onBack: () => void }) { const [value, setValue] = useState(""); const [submitted, setSubmitted] = useState(false); const [error, setError] = useState(""); const items = [{ name: "MTH101", date: "02 Sep 2026", status: "Pending" }, { name: "ECO205", date: "18 Aug 2026", status: "Approved" }]; async function submit(e: FormEvent) { e.preventDefault(); setError(""); try { await requestJson("/api/requests", { method: "POST", body: JSON.stringify({ requestText: value }) }); setSubmitted(true); setValue(""); } catch (e) { setError(e instanceof Error ? e.message : "Could not submit request."); } } return <div><PageHeading eyebrow="GROW THE LIBRARY" title="Request a course" text="Can’t find what you’re looking for? Tell us what to add next."/><div className="request-layout"><div className="request-card"><span className="request-card-icon"><Icon name="request"/></span><h2>What should we add?</h2><p>Enter a course name or code and our team will review your request.</p><form onSubmit={submit}><label>Course name or course code<input value={value} onChange={(e) => setValue(e.target.value)} placeholder="e.g. MTH101 or Introduction to Mathematics" required/></label>{error && <div className="form-error">{error}</div>}{submitted && <div className="form-success"><Icon name="check"/> Course request submitted successfully.</div>}<Button type="submit">Submit request <Icon name="arrow"/></Button></form></div><div className="previous-requests"><div className="section-row"><div><h2>Your requests</h2><p>Keep an eye on what’s coming.</p></div><span className="request-count">{items.length}</span></div>{items.map((item) => <div className="request-row" key={item.name}><div><strong>{item.name}</strong><small>{item.date}</small></div><span className={`status-pill ${item.status.toLowerCase()}`}>{item.status}</span></div>)}</div></div><button className="back-link request-back" onClick={onBack}><Icon name="arrow"/> Return to dashboard</button></div>; }
-
 function ordinal(n: number) { const s = ["th", "st", "nd", "rd"]; const v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); }
 
 function getSeenLeaderboardEventIds(userId: string) {
@@ -965,6 +1405,11 @@ export default function HomePage({
   initialView,
   initialCourseQuery = "",
   initialCourseCode = "",
+  initialCourseData = null,
+  initialCourseError = "",
+  initialAssistantCourseId = "",
+  initialAiPracticeCourseId = "",
+  initialAiPracticeTopic = "",
 }: {
   initialAuthMode?: "login" | "signup";
   redirectAfterAuth?: string;
@@ -972,16 +1417,22 @@ export default function HomePage({
   initialView?: AppView;
   initialCourseQuery?: string;
   initialCourseCode?: string;
+  initialCourseData?: StudentCourseOverview | null;
+  initialCourseError?: string;
+  initialAssistantCourseId?: string;
+  initialAiPracticeCourseId?: string;
+  initialAiPracticeTopic?: string;
 } = {}) {
   const currentPathname = usePathname();
-  const [assistantCourseId, setAssistantCourseId] = useState("");
+  const [assistantCourseId, setAssistantCourseId] = useState(initialAssistantCourseId);
   const [performancePracticeTarget, setPerformancePracticeTarget] = useState<{ courseId: string; topic: string } | null>(null);
   const [performanceUnitTarget, setPerformanceUnitTarget] = useState<{ courseId: string; moduleId: string; unitId: string } | null>(null);
   const [mockBankYear, setMockBankYear] = useState<number | null>(null);
   const [mockDurationMinutes, setMockDurationMinutes] = useState(20);
+  const [mockEndsAt, setMockEndsAt] = useState("");
   const [mockFlaggedQuestionIds, setMockFlaggedQuestionIds] = useState<string[]>([]);
   const [appError, setAppError] = useState("");
-  const [view, setView] = useState<AppView>(initialView ?? (initialUser ? "dashboard" : initialAuthMode ?? "landing")); const [authMode, setAuthMode] = useState<"login" | "signup">(initialAuthMode ?? "login"); const [user, setUser] = useState<User | null>(initialUser ?? null); const [courses, setCourses] = useState<Course[]>([]); const [coursesLoading, setCoursesLoading] = useState(true); const [coursesError, setCoursesError] = useState(""); const [favorites, setFavorites] = useState<Course[]>([]); const [selectedCourse, setSelectedCourse] = useState<Course>(sampleCourses[0]); const [mockQuestions, setMockQuestions] = useState<MockQuestion[]>([]); const [mockAttemptId, setMockAttemptId] = useState("demo"); const [mockAttemptType, setMockAttemptType] = useState<"PAST_QUESTION" | "AI_PRACTICE">("PAST_QUESTION");   const [mockResult, setMockResult] = useState<{ totalQuestions: number; correctAnswers: number; unanswered: number; percentage: number; timeUsed: number } | null>(null); const [leaderboardEvents, setLeaderboardEvents] = useState<LeaderboardEventItem[]>([]); const [loading, setLoading] = useState(false);
+  const [view, setView] = useState<AppView>(initialView ?? (initialUser ? "dashboard" : initialAuthMode ?? "landing")); const [authMode, setAuthMode] = useState<"login" | "signup">(initialAuthMode ?? "login"); const [user, setUser] = useState<User | null>(initialUser ?? null); const [courses, setCourses] = useState<Course[]>([]); const [coursesLoading, setCoursesLoading] = useState(true); const [coursesError, setCoursesError] = useState(""); const [favorites, setFavorites] = useState<Course[]>([]); const [selectedCourse, setSelectedCourse] = useState<Course>(initialCourseData?.course ?? sampleCourses[0]); const [mockQuestions, setMockQuestions] = useState<MockQuestion[]>([]); const [mockAttemptId, setMockAttemptId] = useState("demo"); const [mockAttemptType, setMockAttemptType] = useState<"PAST_QUESTION" | "AI_PRACTICE">("PAST_QUESTION");   const [mockResult, setMockResult] = useState<{ totalQuestions: number; correctAnswers: number; unanswered: number; percentage: number; timeUsed: number } | null>(null); const [leaderboardEvents, setLeaderboardEvents] = useState<LeaderboardEventItem[]>([]); const [loading, setLoading] = useState(false);
   useEffect(() => {
     const currentView = getStudentViewFromLocation(
       window.location.pathname,
@@ -1038,7 +1489,7 @@ export default function HomePage({
         const loadedCourses = Array.isArray(data.courses) ? data.courses : [];
         setCourses(loadedCourses);
         setFavorites((current) => current.length ? current : loadedCourses.filter((course) => course.favorite));
-        if (initialCourseCode) {
+        if (initialCourseCode && !initialCourseError) {
           const course = loadedCourses.find((item) =>
             item.code.toLowerCase() === initialCourseCode.toLowerCase() || item.id === initialCourseCode,
           );
@@ -1052,7 +1503,7 @@ export default function HomePage({
       })
       .catch((error: Error) => setCoursesError(error.message))
       .finally(() => setCoursesLoading(false));
-  }, [initialCourseCode]);
+  }, [initialCourseCode, initialCourseError]);
   useEffect(() => {
     if (!user) return;
     requestJson<{ courses: Course[] }>("/api/courses")
@@ -1125,7 +1576,7 @@ export default function HomePage({
     setAppError("");
 
     try {
-      const data = await requestJson<{ attemptId: string; questions: MockQuestion[]; flaggedQuestionIds?: string[] }>(
+      const data = await requestJson<{ attemptId: string; endsAt?: string | null; questions: MockQuestion[]; flaggedQuestionIds?: string[] }>(
         "/api/mock/start",
         {
           method: "POST",
@@ -1140,6 +1591,7 @@ export default function HomePage({
       );
 
       setMockAttemptId(data.attemptId);
+      setMockEndsAt(data.endsAt ?? new Date(Date.now() + minutes * 60_000).toISOString());
       setMockQuestions(data.questions);
       setMockFlaggedQuestionIds(data.flaggedQuestionIds ?? []);
       setView("mock");
@@ -1206,13 +1658,63 @@ export default function HomePage({
   };
   function openAttemptResult(item: Attempt) { setSelectedCourse(item.course); setMockAttemptType(item.attempt.type ?? "PAST_QUESTION"); setMockResult({ totalQuestions: item.attempt.totalQuestions, correctAnswers: item.attempt.correctAnswers, unanswered: item.attempt.unanswered ?? Math.max(0, item.attempt.totalQuestions - item.attempt.correctAnswers), percentage: item.attempt.percentage, timeUsed: item.attempt.timeUsed }); setMockAttemptId(item.attempt.id); setView("result"); }
   async function logout() { await requestJson("/api/auth/logout", { method: "POST" }).catch(() => undefined); setUser(null); setFavorites([]); setView("landing"); }
-  async function deleteAccount() { try { await requestJson("/api/profile", { method: "DELETE" }); setUser(null); setFavorites([]); setCourses([]); setView("landing"); } catch (error) { setAppError(error instanceof Error ? error.message : "Could not delete account."); } }
-  async function toggleFavorite(course: Course) {
-    const shouldSave = !favorites.some((item) => item.id === course.id);
+  async function deleteAccount() { await requestJson("/api/profile", { method: "DELETE" }); setUser(null); setFavorites([]); setCourses([]); setView("landing"); }
+  async function toggleFavorite(course: Course): Promise<boolean> {
+    const wasSaved = favorites.some((item) => item.id === course.id);
+    const shouldSave = !wasSaved;
+    setFavorites((current) => shouldSave
+      ? current.some((item) => item.id === course.id) ? current : [...current, course]
+      : current.filter((item) => item.id !== course.id));
     try {
       const result = await requestJson<{ favorite: boolean }>(`/api/courses/${course.id}/favorite`, { method: "POST", body: JSON.stringify({ favorite: shouldSave }) });
       setFavorites((current) => result.favorite ? current.some((item) => item.id === course.id) ? current : [...current, course] : current.filter((item) => item.id !== course.id));
-    } catch (error) { setAppError(error instanceof Error ? error.message : "Could not update saved course."); }
+      return true;
+    } catch {
+      setFavorites((current) => wasSaved
+        ? current.some((item) => item.id === course.id) ? current : [...current, course]
+        : current.filter((item) => item.id !== course.id));
+      return false;
+    }
+  }
+  async function toggleCourseFavorite(course: Course, restoreIndex?: number): Promise<boolean> {
+    const wasSaved = favorites.some((item) => item.id === course.id);
+    const shouldSave = !wasSaved;
+    const addCourse = (current: Course[]) => {
+      if (current.some((item) => item.id === course.id)) return current;
+      const next = [...current];
+      next.splice(Math.max(0, Math.min(restoreIndex ?? next.length, next.length)), 0, course);
+      return next;
+    };
+    setFavorites((current) => shouldSave
+      ? addCourse(current)
+      : current.filter((item) => item.id !== course.id));
+    try {
+      const result = await requestJson<{ favorite: boolean }>(`/api/courses/${course.id}/favorite`, { method: "POST", body: JSON.stringify({ favorite: shouldSave }) });
+      setFavorites((current) => result.favorite
+        ? addCourse(current)
+        : current.filter((item) => item.id !== course.id));
+      return true;
+    } catch (error) {
+      setFavorites((current) => wasSaved
+        ? current.some((item) => item.id === course.id) ? current : [...current, course]
+        : current.filter((item) => item.id !== course.id));
+      setAppError(error instanceof Error ? error.message : "Could not update saved course.");
+      return false;
+    }
+  }
+  async function retryCourses() {
+    setCoursesLoading(true);
+    setCoursesError("");
+    try {
+      const data = await requestJson<{ courses: Course[] }>("/api/courses", { cache: "no-store" });
+      const loadedCourses = Array.isArray(data.courses) ? data.courses : [];
+      setCourses(loadedCourses);
+      setFavorites(loadedCourses.filter((course) => course.favorite));
+    } catch (error) {
+      setCoursesError(error instanceof Error ? error.message : "Courses could not be loaded.");
+    } finally {
+      setCoursesLoading(false);
+    }
   }
   function onAuthSuccess(nextUser: User) {
     setUser(nextUser);
@@ -1230,11 +1732,43 @@ export default function HomePage({
     favorite: favorites.some((favorite) => favorite.id === id),
   }));
   const body = view === "dashboard" ? <Dashboard user={user} onView={setView} onCourse={openCourse} onMock={(course) => startSetup(course)} onViewAll={() => setView("courses")} courses={courses} favorites={favorites} renderDatabase onAttempt={openAttemptResult}/>
-    : view === "courses" ? <CourseLibrary courses={courses} onCourse={openCourse} onMock={startSetup} favorites={favorites} onFavorite={toggleFavorite} loading={coursesLoading} error={coursesError} initialQuery={initialCourseQuery}/>
-    : view === "saved" ? <SavedCourses favorites={favorites} onCourse={openCourse} onMock={startSetup} onFavorite={toggleFavorite} onBrowse={() => setView("courses")}/>
-    : view === "course" ? <StudentCourseContent key={selectedCourse.id} course={selectedCourse} initialUnit={performanceUnitTarget?.courseId === selectedCourse.id ? performanceUnitTarget : null} onInitialUnitOpened={clearPerformanceUnitTarget} onBack={() => setView("courses")} onMock={(year, count) => startSetup(selectedCourse, year ?? null, count ?? selectedCourse.questionCount)}/>
-    : view === "setup" ? <Setup course={selectedCourse} onBack={() => setView("course")} onStart={startMock}/>
-    : view === "mock" ? (mockQuestions.length ? <MockScreen course={selectedCourse} questions={mockQuestions} durationMinutes={mockDurationMinutes} userId={user.id} attemptId={mockAttemptId} initialFlaggedQuestionIds={mockFlaggedQuestionIds} onSubmit={submitMock}/> : <EmptyState title="No questions available" text="This mock could not be started because there are no questions to load."/>)
+    : view === "courses" ? <StudentCourseLibrary courses={courses} favorites={favorites} onCourse={openCourse} onMock={startSetup} onFavorite={toggleFavorite} loading={coursesLoading} error={coursesError} initialQuery={initialCourseQuery} onRetry={retryCourses}/>
+    : view === "saved" ? <SavedCourses
+        favorites={favorites}
+        onCourse={openCourse}
+        onMock={startSetup}
+        onFavorite={toggleCourseFavorite}
+        onBrowse={() => setView("courses")}
+        loading={coursesLoading}
+        error={coursesError}
+        onRetry={retryCourses}
+      />
+    : view === "course" ? <StudentCourseContent key={selectedCourse.id} course={selectedCourse} initialData={initialCourseData} initialError={initialCourseError} initialUnit={performanceUnitTarget?.courseId === selectedCourse.id ? performanceUnitTarget : null} onInitialUnitOpened={clearPerformanceUnitTarget} onMock={(year, count) => startSetup(selectedCourse, year ?? null, count ?? selectedCourse.questionCount)} isSaved={initialCourseData ? initialCourseData.course.favorite : favorites.some((favorite) => favorite.id === selectedCourse.id)} onToggleSave={toggleCourseFavorite}/>
+    : view === "setup" ? <MockSetup course={selectedCourse} onBack={() => setView("course")} onStart={startMock}/>
+    : view === "mock" ? (mockQuestions.length ? <MockSession
+        variant="past"
+        course={selectedCourse}
+        questions={mockQuestions}
+        attemptId={mockAttemptId}
+        durationMinutes={mockDurationMinutes}
+        endsAt={mockEndsAt || new Date(Date.now() + mockDurationMinutes * 60_000).toISOString()}
+        initialFlaggedQuestionIds={mockFlaggedQuestionIds}
+        saveAnswer={async (questionId, answer, position) => {
+          await requestJson("/api/mock/answer", {
+            method: "POST",
+            body: JSON.stringify({ attemptId: mockAttemptId, questionId, answer, position }),
+          });
+        }}
+        reportQuestion={async (questionId, reportReason, note) => {
+          await requestJson("/api/mock/flag", {
+            method: "POST",
+            body: JSON.stringify({ questionId, courseId: selectedCourse.id, userId: user.id, reason: reportReason, note }),
+          });
+          setMockFlaggedQuestionIds((currentIds) => currentIds.includes(questionId) ? currentIds : [...currentIds, questionId]);
+        }}
+        submitMock={submitMock}
+        onLeave={() => setView("course")}
+      /> : <EmptyState title="No questions available" text="This mock could not be started because there are no questions to load."/>)
     : view === "result" && mockResult ? <ResultView course={selectedCourse} attemptId={mockAttemptId} attemptType={mockAttemptType} result={mockResult} onReview={() => setView("review")} onBack={() => setView(mockAttemptType === "AI_PRACTICE" ? "ai-practice" : "course")}/>
     : view === "review" ? <ReviewView key={mockAttemptId} course={selectedCourse} attemptId={mockAttemptId} onBack={() => setView("result")} onRetake={() => setView("setup")}/>
     : view === "ai-chat" ? <AiStudyAssistant courses={aiCourses} initialCourseId={assistantCourseId} coursesLoading={coursesLoading} coursesError={coursesError}/>
@@ -1249,11 +1783,11 @@ export default function HomePage({
         }
       }}
     />
-    : view === "ai-practice" ? <AiPracticePanel courses={aiCourses} initialCourseId={performancePracticeTarget?.courseId} initialTopic={performancePracticeTarget?.topic} onSubmitted={(attemptId, result, courseId) => { setMockAttemptId(attemptId); setMockAttemptType("AI_PRACTICE"); setMockResult(result); const course = courses.find((item) => item.id === courseId); if (course) setSelectedCourse(course); }} onOpenReview={() => setView("review")}/>
+    : view === "ai-practice" ? <AiPracticePanel courses={aiCourses} initialCourseId={performancePracticeTarget?.courseId ?? initialAiPracticeCourseId} initialTopic={performancePracticeTarget?.topic ?? initialAiPracticeTopic} onSubmitted={(attemptId, result, courseId) => { setMockAttemptId(attemptId); setMockAttemptType("AI_PRACTICE"); setMockResult(result); const course = courses.find((item) => item.id === courseId); if (course) setSelectedCourse(course); }} onOpenReview={() => setView("review")}/>
     : view === "history" ? <StudentHistory onOpen={openAttemptResult}/>
-    : view === "requests" ? <StudentRequests onBack={() => setView("dashboard")}/>
+    : view === "requests" ? <StudentRequests />
     : view === "leaderboard" ? <Leaderboard/>
-    : view === "study-materials" ? <StudentStudyMaterialsPanel/>
+    : view === "study-materials" ? <StudentStudyMaterialsPanel compactTop/>
     : view === "gpa-calculator" ? <GpaCalculator courses={courses}/>
     : view === "profile" ? <StudentProfile user={{ username: user.username, matriculationNumber: user.matriculationNumber, phoneNumber: user.phoneNumber, email: user.email, emailVerified: user.emailVerified, createdAt: user.createdAt, isActive: user.isActive }} onSave={async (phone) => { const data = await requestJson<{ user: Pick<User, "username" | "matriculationNumber" | "phoneNumber" | "email" | "emailVerified" | "isActive" | "createdAt"> }>("/api/profile", { method: "PATCH", body: JSON.stringify({ phoneNumber: phone }) }); setUser((current) => current ? { ...current, ...data.user } : current); }} onDelete={deleteAccount} onViewActivity={() => setView("history")}/>
     : <Contact/>;

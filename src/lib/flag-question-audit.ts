@@ -1,4 +1,4 @@
-import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { getDocument } from "@/lib/pdfjs";
 import { Course, FlaggedQuestion, Module, Question, Summary, idString } from "@/db/models";
 import { generateAIResponse } from "@/lib/ai";
 import { createSignedCoursePdfUrl } from "@/lib/course-storage";
@@ -17,7 +17,7 @@ type ProposedQuestion = {
 
 const MAX_PDF_BYTES = 5 * 1024 * 1024;
 const MAX_PDF_PAGES = 20;
-const MAX_CONTEXT_CHARS = 18000;
+const MAX_CONTEXT_CHARS = 8000;
 
 function trustedPdfUrl(value: unknown, courseId: string, kind: "material" | "summary") {
   const rawStorageUrl = process.env.SUPABASE_URL?.trim();
@@ -199,6 +199,7 @@ function buildPrompt(question: {
 
 async function generateProposal(prompt: string, questionType: ProposedQuestion["questionType"], materialText: string) {
   const result = await generateAIResponse({
+    failureContext: { source: "admin", feature: "flagged_question_audit" },
     userPrompt: prompt,
     jsonMode: true,
     maxOutputTokens: 4000,

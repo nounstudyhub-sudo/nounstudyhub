@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState, type ChangeEvent } from "react";
+import Link from "next/link";
+import { AlertCircle, ChevronDown, ChevronRight, Search, Sparkles, X } from "lucide-react";
 import "./study-materials.css";
 import { redirectOnAdminUnauthorized } from "@/lib/admin-client";
 
@@ -11,16 +13,25 @@ type Course = {
   title: string;
   materialPdfUrl?: string;
   summaryPdfUrl?: string;
+  extractionFailed?: boolean;
 };
 type ExtractionJob = {
   kind: MaterialType;
   sourceUrl: string;
-  status: "pending" | "processing" | "complete" | "failed" | "no_text";
+  status: "pending" | "processing" | "queued" | "complete" | "failed" | "no_text";
   attempts: number;
   pageCount: number;
+  pagesProcessed?: number;
+  pagesTotal?: number;
+  wordCount?: number;
   extractedChars: number;
   chunkCount: number;
   error?: string | null;
+  extractionStatus?: "not_started" | "queued" | "processing" | "done" | "failed";
+  extractionStage?: "downloading" | "reading" | "cleaning" | "indexing";
+  errorCode?: string | null;
+  errorMessage?: string | null;
+  errorDetail?: string | null;
 };
 type AiSummaryJob = {
   status: "pending" | "processing" | "complete" | "failed" | "no_source";
@@ -49,19 +60,53 @@ async function readResponse(response: Response) {
   return data;
 }
 
-export default function StudyMaterialsOverview({ courses, onOpen }: { courses: Course[]; onOpen: (courseId: string) => void }) {
+type StudyMaterialsFilter = "all" | "needs-material" | "needs-summary" | "complete" | "needs-attention";
+
+export default function StudyMaterialsOverview({
+  courses,
+  loading,
+  error,
+  onRetry,
+}: {
+  courses: Course[];
+  loading: boolean;
+  error: string;
+  onRetry: () => void;
+}) {
   const [search, setSearch] = useState("");
+  const [filter, setFilter] = useState<StudyMaterialsFilter>("all");
+  const [visibleCount, setVisibleCount] = useState(30);
   const [providerHealth, setProviderHealth] = useState<ProviderHealth[] | null>(null);
   const [healthLoading, setHealthLoading] = useState(false);
   const [healthError, setHealthError] = useState("");
   const [backfillRunning, setBackfillRunning] = useState(false);
   const [backfillStatus, setBackfillStatus] = useState("");
+  const [toolsOpen, setToolsOpen] = useState(() => typeof window !== "undefined" && sessionStorage.getItem("admin-study-materials-ai-tools") === "open");
+  const [backfillConfirmOpen, setBackfillConfirmOpen] = useState(false);
+  const courseCounts = useMemo(() => ({
+    all: courses.length,
+    needsMaterial: courses.filter((course) => !course.materialPdfUrl?.trim()).length,
+    needsSummary: courses.filter((course) => !course.summaryPdfUrl?.trim()).length,
+    complete: courses.filter((course) => Boolean(course.materialPdfUrl?.trim() && course.summaryPdfUrl?.trim())).length,
+    needsAttention: courses.filter((course) => course.extractionFailed).length,
+    material: courses.filter((course) => Boolean(course.materialPdfUrl?.trim())).length,
+    summaries: courses.filter((course) => Boolean(course.summaryPdfUrl?.trim())).length,
+  }), [courses]);
   const filteredCourses = useMemo(() => {
     const query = search.trim().toLowerCase();
     return courses
       .filter((course) => `${course.code} ${course.title}`.toLowerCase().includes(query))
-      .sort((first, second) => first.code.localeCompare(second.code, undefined, { sensitivity: "base" }));
-  }, [courses, search]);
+      .filter((course) => {
+        const hasMaterial = Boolean(course.materialPdfUrl?.trim());
+        const hasSummary = Boolean(course.summaryPdfUrl?.trim());
+        return filter === "all"
+          || (filter === "needs-material" && !hasMaterial)
+          || (filter === "needs-summary" && !hasSummary)
+          || (filter === "complete" && hasMaterial && hasSummary)
+          || (filter === "needs-attention" && Boolean(course.extractionFailed));
+      })
+      .sort((first, second) => first.code.localeCompare(second.code, undefined, { sensitivity: "base" }) || first.title.localeCompare(second.title));
+  }, [courses, filter, search]);
 
   async function checkProviderHealth() {
     setHealthLoading(true);
@@ -77,65 +122,150 @@ export default function StudyMaterialsOverview({ courses, onOpen }: { courses: C
   }
 
   async function backfillPdfText() {
-    const targets = courses.flatMap((course) => [
-      ...(course.summaryPdfUrl?.trim() ? [{ courseId: course.id, code: course.code, type: "summary" as const }] : []),
-      ...(course.materialPdfUrl?.trim() ? [{ courseId: course.id, code: course.code, type: "material" as const }] : []),
-    ]);
-    if (!targets.length) {
-      setBackfillStatus("No uploaded course PDFs need indexing.");
-      return;
-    }
+    setBackfillConfirmOpen(false);
     setBackfillRunning(true);
-    let completed = 0;
-    const failures: string[] = [];
-    for (const [index, target] of targets.entries()) {
-      setBackfillStatus(`Indexing ${target.code} ${target.type} PDF (${index + 1}/${targets.length})…`);
-      try {
-        await readResponse(await fetch(`/api/admin/courses/${encodeURIComponent(target.courseId)}/materials/retry`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ type: target.type }),
-        }));
-        completed += 1;
-      } catch (cause) {
-        failures.push(`${target.code} ${target.type}: ${cause instanceof Error ? cause.message : "request failed"}`);
+    setBackfillStatus("Starting PDF backfill…");
+    try {
+      const data = await readResponse(await fetch("/api/admin/courses/backfill", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+      }));
+      const targets = data.targets as { courseId: string; code: string; type: MaterialType }[];
+      if (!targets.length) {
+        setBackfillStatus("No uploaded course PDFs need indexing.");
+        return;
       }
+      setBackfillStatus(`Indexing 0 of ${targets.length} PDFs`);
+      let completed = 0;
+      let failed = 0;
+      for (const [index, target] of targets.entries()) {
+        setBackfillStatus(`Indexing ${index + 1} of ${targets.length} PDFs`);
+        try {
+          const jobData = await readResponse(await fetch(`/api/admin/courses/${encodeURIComponent(target.courseId)}/materials/retry`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ type: target.type }),
+          }));
+          if (jobData.job?.extractionStatus === "failed" || jobData.job?.status === "failed") failed += 1;
+          else completed += 1;
+        } catch {
+          failed += 1;
+        }
+      }
+      setBackfillStatus(`Backfill finished: ${completed} done, ${failed} failed, ${targets.length - completed - failed} skipped.`);
+    } catch (cause) {
+      setBackfillStatus(cause instanceof Error ? cause.message : "Could not start PDF backfill.");
+    } finally {
+      setBackfillRunning(false);
     }
-    setBackfillStatus(`Backfill finished: ${completed} indexed${failures.length ? `; ${failures.length} failed (${failures.join(", ")})` : ""}.`);
-    setBackfillRunning(false);
   }
 
-  return <section className="study-materials-page">
-    <div className="admin-section-intro">
-      <div><h2>Study materials</h2><p>Upload or replace course PDFs and student summaries.</p></div>
+  const changeSearch = (value: string) => {
+    setSearch(value);
+    setVisibleCount(30);
+  };
+  const changeFilter = (value: StudyMaterialsFilter) => {
+    setFilter(value);
+    setVisibleCount(30);
+  };
+  const filterOptions: { key: StudyMaterialsFilter; label: string; count: number }[] = [
+    { key: "all", label: "All", count: courseCounts.all },
+    { key: "needs-material", label: "Needs material", count: courseCounts.needsMaterial },
+    { key: "needs-summary", label: "Needs summary", count: courseCounts.needsSummary },
+    { key: "complete", label: "Complete", count: courseCounts.complete },
+    { key: "needs-attention", label: "Needs attention", count: courseCounts.needsAttention },
+  ];
+
+  return <section className="study-materials-page study-materials-overview">
+    <header className="study-materials-overview-heading">
+      <h2>Study materials</h2>
+      <p>Upload or replace course PDFs and student summaries.</p>
+    </header>
+    <div className="study-materials-overview-stats" aria-label="Study materials statistics">
+      <article><span>Courses</span><strong>{courseCounts.all}</strong></article>
+      <article><span>With course material</span><strong>{courseCounts.material}</strong></article>
+      <article><span>With summary</span><strong>{courseCounts.summaries}</strong></article>
+      <article className={courseCounts.needsAttention ? "attention" : ""}><span>Need attention</span><strong>{courseCounts.needsAttention}</strong></article>
     </div>
-    <div className="study-materials-health">
-      <div><strong>AI provider health</strong><small>Checks provider credentials, model availability, and response access.</small></div>
-      <button type="button" className="study-materials-job-button" disabled={healthLoading} onClick={() => void checkProviderHealth()}>{healthLoading ? "Checking…" : "Check providers"}</button>
-      <button type="button" className="study-materials-job-button" disabled={backfillRunning} onClick={() => void backfillPdfText()}>{backfillRunning ? "Backfill running…" : "Backfill PDF indexes"}</button>
-      {healthError && <p className="study-materials-error" role="alert">{healthError}</p>}
-      {backfillStatus && <p className="study-materials-backfill-status" role="status">{backfillStatus}</p>}
-      {providerHealth && <ul aria-live="polite">{providerHealth.map((provider) => <li key={provider.provider}>
-        <span className={`study-materials-health-dot ${provider.ok ? "ok" : "bad"}`} />
-        <strong>{provider.provider}</strong>
-        <span>{provider.configured ? provider.model : provider.error}</span>
-        <small>{provider.ok ? `${provider.latencyMs} ms` : provider.error || "Unavailable"}</small>
-      </li>)}</ul>}
-    </div>
-    <label className="study-materials-search">
-      <span aria-hidden="true">⌕</span>
-      <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search by course code or title" aria-label="Search courses" />
+    <section className="study-materials-ai-tools">
+      <button type="button" className="study-materials-ai-tools-toggle" aria-expanded={toolsOpen} onClick={() => {
+        const next = !toolsOpen;
+        setToolsOpen(next);
+        sessionStorage.setItem("admin-study-materials-ai-tools", next ? "open" : "closed");
+      }}>
+        <span className="study-materials-ai-icon"><Sparkles size={18} aria-hidden="true" /></span>
+        <strong>AI tools</strong>
+        <ChevronDown size={18} className={toolsOpen ? "open" : ""} aria-hidden="true" />
+      </button>
+      {toolsOpen && <div className="study-materials-ai-tools-body">
+        <div className="study-materials-health">
+          <div><strong>AI provider health</strong><small>Checks provider credentials and response access.</small></div>
+          <div className="study-materials-health-actions">
+            <button type="button" className="study-materials-job-button" disabled={healthLoading} onClick={() => void checkProviderHealth()}>{healthLoading ? "Checking…" : "Check providers"}</button>
+            <button type="button" className="study-materials-job-button" disabled={backfillRunning} onClick={() => setBackfillConfirmOpen(true)}>{backfillRunning ? "Backfill running…" : "Backfill PDF indexes"}</button>
+          </div>
+          {healthError && <p className="study-materials-error" role="alert">{healthError}</p>}
+          {backfillStatus && <p className="study-materials-backfill-status" role="status">{backfillStatus}</p>}
+          {providerHealth && <ul aria-live="polite">{["groq", "openrouter", "gemini"].map((name) => {
+            const provider = providerHealth.find((item) => item.provider === name);
+            if (!provider) return null;
+            return <li key={provider.provider}>
+              <span className={`study-materials-health-dot ${provider.ok ? "ok" : "bad"}`} />
+              <strong>{provider.provider}</strong>
+              <span>{provider.ok ? "OK" : "Failed"}{provider.ok && provider.latencyMs != null ? ` · ${provider.latencyMs} ms` : provider.error ? ` · ${provider.error}` : ""}</span>
+              <small>Checked just now</small>
+            </li>;
+          })}</ul>}
+        </div>
+      </div>}
+    </section>
+    <label className="study-materials-search study-materials-overview-search">
+      <Search size={18} aria-hidden="true" />
+      <input id="study-materials-search" type="search" value={search} onChange={(event) => changeSearch(event.target.value)} placeholder="Search by course code or title" />
+      {search && <button type="button" className="study-materials-clear-search" aria-label="Clear search" onClick={() => changeSearch("")}><X size={16} /></button>}
     </label>
-    <div className="study-materials-list">
-      {filteredCourses.map((course) => <button type="button" className="study-materials-course" key={course.id} onClick={() => onOpen(course.id)}>
-        <span className="study-materials-course-mark">{course.code.slice(0, 1)}</span>
-        <span className="study-materials-course-info"><strong>{course.code}</strong><small>{course.title}</small></span>
-        <span className={`study-materials-badge ${course.summaryPdfUrl?.trim() ? "has-file" : "no-file"}`}>Summary: {course.summaryPdfUrl?.trim() ? "Available" : "Missing"}</span>
-        <span className={`study-materials-badge ${course.materialPdfUrl?.trim() ? "has-file" : "no-file"}`}>Course Material: {course.materialPdfUrl?.trim() ? "Available" : "Missing"}</span>
-        <span className="study-materials-open" aria-hidden="true">→</span>
+    <div className="study-materials-filter-row" role="group" aria-label="Filter courses by PDF status">
+      {filterOptions.map((option) => <button type="button" key={option.key} aria-pressed={filter === option.key} className={filter === option.key ? "active" : ""} onClick={() => changeFilter(option.key)}>
+        {option.label} {option.count}
       </button>)}
-      {!filteredCourses.length && <p className="study-materials-empty">{search.trim() ? "No courses match your search." : "No courses available yet."}</p>}
     </div>
+    <div className="study-materials-overview-list" aria-busy={loading}>
+      {loading ? <div className="study-materials-overview-skeletons" role="status" aria-label="Loading courses">{[0, 1, 2].map((item) => <span key={item}/>)}</div>
+        : error ? <div className="study-materials-overview-error" role="alert"><span>{error}</span><button type="button" onClick={onRetry}>Retry</button></div>
+          : filteredCourses.slice(0, visibleCount).map((course) => {
+            const hasMaterial = Boolean(course.materialPdfUrl?.trim());
+            const hasSummary = Boolean(course.summaryPdfUrl?.trim());
+            return <Link href={`/admin/study-materials/${course.id}`} className="study-materials-course" key={course.id}>
+              <span className="study-materials-course-left">
+                <span className="study-materials-course-mark" aria-hidden="true">{course.code.slice(0, 1)}</span>
+                <span className="study-materials-course-info">
+                  <strong>{course.code}</strong>
+                  <b>{course.title}</b>
+                  <span className="study-materials-overview-statuses">
+                    <span className={`study-materials-badge ${hasMaterial ? "has-file" : "no-file"}`}>Material: {hasMaterial ? "Available" : "Missing"}</span>
+                    <span className={`study-materials-badge ${hasSummary ? "has-file" : "no-file"}`}>Summary: {hasSummary ? "Available" : "Missing"}</span>
+                  </span>
+                </span>
+              </span>
+              <ChevronRight className="study-materials-open" size={20} aria-hidden="true" />
+            </Link>;
+          })}
+      {!loading && !error && !filteredCourses.length && <p className="study-materials-empty">{courses.length ? "No courses match your search." : "No study materials yet"}{courses.length > 0 && <button type="button" onClick={() => { setSearch(""); setFilter("all"); }}>Clear search</button>}</p>}
+    </div>
+    {!loading && !error && <footer className="study-materials-overview-footer">
+      <span>Showing {Math.min(visibleCount, filteredCourses.length)} of {filteredCourses.length} courses</span>
+      {visibleCount < filteredCourses.length && <button type="button" onClick={() => setVisibleCount((count) => count + 30)}>Load more</button>}
+    </footer>}
+    {backfillConfirmOpen && <div className="study-materials-confirm-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setBackfillConfirmOpen(false); }} role="presentation">
+      <section className="study-materials-confirm-card" role="alertdialog" aria-modal="true" aria-labelledby="backfill-confirm-title">
+        <h2 id="backfill-confirm-title">Backfill PDF indexes?</h2>
+        <p>This reads every uploaded PDF that has not been indexed. It may take a few minutes.</p>
+        <div className="study-materials-confirm-actions">
+          <button type="button" className="secondary" onClick={() => setBackfillConfirmOpen(false)}>Cancel</button>
+          <button type="button" className="primary" onClick={() => void backfillPdfText()}>Start backfill</button>
+        </div>
+      </section>
+    </div>}
   </section>;
 }
 
@@ -150,10 +280,15 @@ export function StudyMaterialsManager({ courseId, onBack }: { courseId: string; 
   const [retrying, setRetrying] = useState<Record<MaterialType, boolean>>({ material: false, summary: false });
   const [summaryGenerating, setSummaryGenerating] = useState(false);
   const [success, setSuccess] = useState("");
+  const [deleteConfirm, setDeleteConfirm] = useState<MaterialType | null>(null);
 
   useEffect(() => {
     let active = true;
-    fetch(`/api/admin/courses/${encodeURIComponent(courseId)}/materials`)
+    fetch(`/api/admin/courses/${encodeURIComponent(courseId)}/materials`, {
+      credentials: "include",
+      cache: "no-store",
+      headers: { Accept: "application/json" },
+    })
       .then(readResponse)
       .then((data) => {
         if (!active) return;
@@ -166,12 +301,39 @@ export function StudyMaterialsManager({ courseId, onBack }: { courseId: string; 
     return () => { active = false; };
   }, [courseId]);
 
+  useEffect(() => {
+    let active = true;
+    const hasRunningJob = extractionJobs.some((job) => job.status === "pending" || job.status === "processing" || job.status === "queued" || job.extractionStatus === "queued" || job.extractionStatus === "processing");
+    if (!hasRunningJob) return;
+    const timer = window.setInterval(() => {
+      fetch(`/api/admin/courses/${encodeURIComponent(courseId)}/materials`, { credentials: "include", cache: "no-store" })
+        .then(readResponse)
+        .then((data) => {
+          if (!active) return;
+          setCourse(data.course);
+          setExtractionJobs(data.extractionJobs ?? []);
+          setAiSummaryJob(data.aiSummaryJob ?? null);
+        })
+        .catch(() => undefined);
+    }, 3000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [courseId, extractionJobs]);
+
   async function uploadPdf(type: MaterialType, event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
     if (!file.name.toLowerCase().endsWith(".pdf") || (file.type && file.type !== "application/pdf")) {
       setError("Select a PDF file to upload.");
+      return;
+    }
+    if (file.size > 50 * 1024 * 1024) {
+      setError("PDF must be 50 MB or smaller.");
+      return;
+    }
+    const header = new Uint8Array(await file.slice(0, 5).arrayBuffer());
+    if (new TextDecoder().decode(header) !== "%PDF-") {
+      setError("The selected file is not a valid PDF.");
       return;
     }
     setError("");
@@ -181,11 +343,11 @@ export function StudyMaterialsManager({ courseId, onBack }: { courseId: string; 
       const signedData = await readResponse(await fetch(`/api/admin/courses/${encodeURIComponent(courseId)}/materials`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ type }),
+        body: JSON.stringify({ type, sizeBytes: file.size }),
       }));
       const uploadResponse = await fetch(signedData.uploadUrl, {
         method: "PUT",
-        headers: { "Content-Type": "application/pdf", "x-upsert": "true" },
+        headers: { "Content-Type": "application/pdf" },
         body: file,
       });
       if (!uploadResponse.ok) throw new Error("Supabase Storage could not save the PDF.");
@@ -272,6 +434,17 @@ export function StudyMaterialsManager({ courseId, onBack }: { courseId: string; 
     }
   }
 
+  async function previewPdf(type: MaterialType) {
+    setError("");
+    try {
+      const data = await readResponse(await fetch(`/api/admin/courses/${encodeURIComponent(courseId)}/materials?type=${type}`, { cache: "no-store" }));
+      if (typeof data.signedUrl !== "string") throw new Error("Could not prepare the PDF preview.");
+      window.open(data.signedUrl, "_blank", "noopener,noreferrer");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not open the PDF.");
+    }
+  }
+
   if (loading) return <div className="study-materials-loading" role="status">Loading course materials…</div>;
   if (!course) return <section className="study-materials-page">
     <button className="study-materials-back" type="button" onClick={onBack}>← All study materials</button>
@@ -298,19 +471,34 @@ export function StudyMaterialsManager({ courseId, onBack }: { courseId: string; 
           <div className="study-materials-upload-title"><span aria-hidden="true">▤</span><div><h3>{title}</h3><p>PDF only · one file per course</p></div></div>
           {url?.trim() ? <div className="study-materials-current-file">
             <span className="study-materials-check" aria-label="PDF uploaded">✓</span>
-            <div className="study-materials-file-links"><strong>PDF uploaded</strong><a href={url} target="_blank" rel="noopener noreferrer">Preview / Download PDF ↗</a></div>
-            <button type="button" className="study-materials-delete" disabled={isBusy} onClick={() => void deletePdf(type)}>{deleting[type] ? "Deleting…" : "Delete"}</button>
+            <div className="study-materials-file-links"><strong>PDF uploaded</strong><button type="button" className="study-materials-preview-link" onClick={() => void previewPdf(type)}>Preview / Download PDF ↗</button></div>
+            <button type="button" className="study-materials-delete" disabled={isBusy} onClick={() => setDeleteConfirm(type)}>{deleting[type] ? "Deleting…" : "Delete"}</button>
           </div> : <p className="study-materials-no-file">No file uploaded yet — Select PDF to upload</p>}
           {url?.trim() && <div className="study-materials-extraction">
             <div>
-              <strong>Text extraction: {job?.status ?? "not indexed"}</strong>
-              <small>{job?.status === "complete" ? `${job.pageCount} pages · ${job.chunkCount} searchable chunks` : job?.error || "Build a searchable text index to ground practice questions."}</small>
+              <strong>Text extraction: {job?.extractionStatus === "done" || job?.status === "complete" ? "done" : job?.extractionStatus ?? job?.status ?? "not started"}</strong>
+              <small>{job?.status === "complete"
+                ? `${job.pagesTotal ?? job.pageCount} pages · ${job.wordCount ?? 0} words · Indexed`
+                : job?.extractionStatus === "processing"
+                  ? `Reading page ${job.pagesProcessed || 0} of ${job.pagesTotal || "?"}`
+                  : job?.errorMessage || job?.error || "Build a searchable text index to ground practice questions."}</small>
             </div>
             {job?.status !== "complete" && <button type="button" className="study-materials-job-button" disabled={isBusy || retrying[type] || job?.status === "processing"} onClick={() => void retryExtraction(type)}>{retrying[type] ? "Indexing…" : job?.status === "failed" || job?.status === "no_text" ? "Retry extraction" : "Build text index"}</button>}
           </div>}
+          {(job?.status === "failed" || job?.status === "no_text") && <div className="study-materials-failed-panel" role="alert">
+            <AlertCircle size={18} aria-hidden="true" />
+            <div>
+              <strong>{job.errorMessage || job.error || "The PDF could not be indexed."}</strong>
+              <details><summary>Technical details</summary><p>{job.errorDetail || job.error || "No technical details are available."}</p><small>Attempts: {job.attempts}</small></details>
+              <div className="study-materials-failed-actions">
+                <button type="button" disabled={retrying[type]} onClick={() => void retryExtraction(type)}>Retry extraction</button>
+                <button type="button" onClick={() => document.querySelector<HTMLInputElement>(`input[data-pdf-type="${type}"]`)?.click()}>Re-upload PDF</button>
+              </div>
+            </div>
+          </div>}
           <label className={`study-materials-file-picker ${isBusy ? "disabled" : ""}`}>
             <span>{uploading[type] ? "Uploading…" : url?.trim() ? "Replace PDF" : "Select PDF to upload"}</span>
-            <input type="file" accept=".pdf,application/pdf" disabled={isBusy} onChange={(event) => void uploadPdf(type, event)} />
+            <input data-pdf-type={type} type="file" accept=".pdf,application/pdf" disabled={isBusy} onChange={(event) => void uploadPdf(type, event)} />
           </label>
         </article>;
       })}
@@ -325,5 +513,15 @@ export function StudyMaterialsManager({ courseId, onBack }: { courseId: string; 
       </div>
       <button type="button" className="study-materials-job-button primary" disabled={summaryGenerating || !hasIndexedText} onClick={() => void generateSummaryQuestions()}>{summaryGenerating ? "Generating…" : aiSummaryJob?.status === "complete" ? "Regenerate questions" : "Generate questions"}</button>
     </article>
+    {deleteConfirm && <div className="study-materials-confirm-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setDeleteConfirm(null); }} role="presentation">
+      <section className="study-materials-confirm-card" role="alertdialog" aria-modal="true" aria-labelledby="delete-pdf-confirm-title">
+        <h2 id="delete-pdf-confirm-title">Delete {deleteConfirm === "material" ? "course material" : "summary"} PDF?</h2>
+        <p>This removes the PDF and its search index. AI question banks already created stay unchanged.</p>
+        <div className="study-materials-confirm-actions">
+          <button type="button" className="secondary" onClick={() => setDeleteConfirm(null)}>Cancel</button>
+          <button type="button" className="destructive" onClick={() => { const type = deleteConfirm; setDeleteConfirm(null); void deletePdf(type); }}>Delete PDF</button>
+        </div>
+      </section>
+    </div>}
   </section>;
 }

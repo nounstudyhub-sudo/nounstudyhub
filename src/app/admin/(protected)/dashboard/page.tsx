@@ -3,12 +3,16 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import AdminContentManager from "../../admin-content-manager";
+import AdminCourseWorkspace from "../../admin-course-workspace";
+import AdminSummaryManager from "../../admin-summary-manager";
 import csvPrompt from "../../question-csv-prompt";
 import { ExitIcon, NotificationCenter, type NotificationItem } from "../../../student-data-views";
 import { getImportErrorMessage } from "@/lib/question-csv";
 import FlaggedQuestionManager from "../../flagged-question-manager";
 import StudyMaterialsOverview, { StudyMaterialsManager } from "../../study-materials-manager";
 import { BookOpen, CalendarDays, CheckCircle2, ChevronRight, ClipboardCheck, FilePlus2, Flag, ListChecks, Plus, Sparkles, Users } from "lucide-react";
+import AdminRequestedCourses, { type AdminCourseRequestItem } from "../../requested-courses";
+import AdminUsersManager from "../users/admin-users-manager";
 import { useAdminProfile } from "../../admin-role-context";
 import { formatOrdinalRank } from "@/lib/leaderboard-rank";
 import type { LeaderboardPeriod } from "@/lib/leaderboard-period";
@@ -17,11 +21,10 @@ import { getLeaderboardPeriodFromUrl, getServerLeaderboardPeriod, subscribeToLea
 type AdminStats = { users: number; courses: number; questions: number; attempts: number; pending: number; flaggedPending: number; flaggedAiAudit: number; flaggedStudentReport: number };
 type FlaggedQuestionCounts = { pendingCount: number; dismissedCount: number; deletedCount: number };
 type AdminCourse = { id: string; code: string; title: string; description: string; questionCount: number; materialPdfUrl?: string; summaryPdfUrl?: string };
-type AdminRequest = { request: { id: string; requestText: string; courseCode?: string | null; courseTitle?: string | null; status: string; createdAt: string; userId: string }; user: { username: string } };
-type AdminUser = { username: string; email: string | null; matriculationNumber: string; phoneNumber: string | null; createdAt: string; isActive: boolean };
+type AdminRequest = AdminCourseRequestItem;
 type AdminLeaderboardRow = { username: string; average: number; attempts: number };
 type AdminLeaderboardResponse = { leaderboard: AdminLeaderboardRow[]; range?: { label: string } };
-type AdminSectionData = { users?: AdminUser[]; leaderboard?: AdminLeaderboardRow[]; requests?: AdminRequest[]; warnings?: string[] };
+type AdminSectionData = { leaderboard?: AdminLeaderboardRow[]; requests?: AdminRequest[]; warnings?: string[] };
 const adminNav = [{ key: "overview", label: "Dashboard", icon: "▦" }, { key: "users", label: "Users", icon: "◯" }, { key: "leaderboard", label: "Leaderboard", icon: "↗" }, { key: "courses", label: "Courses", icon: "▤" }, { key: "summaries", label: "Summaries", icon: "✦" }, { key: "questions", label: "Questions", icon: "≡" }, { key: "study-materials", label: "Study materials", icon: "▣" }, { key: "flagged-questions", label: "Flagged Questions", icon: "⚑" }, { key: "requests", label: "Requested Courses", icon: "＋" }];
 async function adminFetch(url: string, options?: RequestInit) {
   const response = await fetch(url, {
@@ -45,7 +48,13 @@ function isAdminAuthorizationError(error: unknown) {
   return error instanceof Error && (error.message === "UNAUTHORIZED" || error.message === "FORBIDDEN");
 }
 
-export default function AdminDashboardPage({ initialSection = "overview", studyMaterialCourseId }: { initialSection?: string; studyMaterialCourseId?: string }) {
+export default function AdminDashboardPage({ initialSection = "overview", studyMaterialCourseId, courseDetailId, courseCode, initialCourse }: {
+  initialSection?: string;
+  studyMaterialCourseId?: string;
+  courseDetailId?: string;
+  courseCode?: string;
+  initialCourse?: { id: string; code: string; title: string; description?: string };
+}) {
   const pathname = usePathname();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -61,15 +70,13 @@ export default function AdminDashboardPage({ initialSection = "overview", studyM
   const [stats, setStats] = useState<AdminStats>({ users: 0, courses: 0, questions: 0, attempts: 0, pending: 0, flaggedPending: 0, flaggedAiAudit: 0, flaggedStudentReport: 0 });
   const [courses, setCourses] = useState<AdminCourse[]>([]);
   const [requests, setRequests] = useState<AdminRequest[]>([]);
+  const [requestsLoading, setRequestsLoading] = useState(initialSection === "requests");
+  const [requestsError, setRequestsError] = useState("");
   const [recentUsers, setRecentUsers] = useState<{ username: string; matriculationNumber: string; createdAt: string }[]>([]);
   const [toast, setToast] = useState<{ message: string; type: "error" | "success" } | null>(null);
   const [courseForm, setCourseForm] = useState({ code: "", title: "", description: "" });
   const [importForm, setImportForm] = useState({ courseId: "", year: "2026", csv: "" });
   const [importErrors, setImportErrors] = useState<string[]>([]);
-  const [users, setUsers] = useState<AdminUser[]>([]);
-  const [usersLoading, setUsersLoading] = useState(initialSection === "users");
-  const [usersLoadError, setUsersLoadError] = useState("");
-  const [userSearch, setUserSearch] = useState("");
   const [leaderboard, setLeaderboard] = useState<AdminLeaderboardRow[]>([]);
   const [dashboardLoading, setDashboardLoading] = useState(true);
   const [dashboardError, setDashboardError] = useState("");
@@ -92,8 +99,6 @@ export default function AdminDashboardPage({ initialSection = "overview", studyM
     window.setTimeout(() => setToast(null), 3200);
   }, [router]);
   const changeSection = (nextSection: string) => {
-    setUsersLoading(nextSection === "users");
-    if (nextSection === "users") setUsersLoadError("");
     setSection(nextSection);
   };
   const load = useCallback(async () => {
@@ -104,7 +109,7 @@ export default function AdminDashboardPage({ initialSection = "overview", studyM
       if (!res.ok) throw new Error(res.data.error || "Could not load dashboard data.");
       setStats(res.data.stats);
       setRecentUsers(res.data.recentUsers);
-      setRequests(res.data.requests);
+      if (section !== "requests") setRequests(res.data.requests);
       const cr = await adminFetch("/api/admin/courses");
       if (!cr.ok) throw new Error(cr.data.error || "Could not load courses.");
       setCourses(cr.data.courses);
@@ -114,7 +119,7 @@ export default function AdminDashboardPage({ initialSection = "overview", studyM
     } finally {
       setDashboardLoading(false);
     }
-  }, []);
+  }, [section]);
 
   useEffect(() => {
     let active = true;
@@ -186,36 +191,35 @@ export default function AdminDashboardPage({ initialSection = "overview", studyM
         });
     };
 
-    if (adminProfile.role === "super_admin" && section === "users") {
-      adminFetch("/api/admin/users")
-        .then((res) => {
-          if (!res.ok) throw new Error(res.data.error || "Could not load student accounts.");
-          if (active) {
-            setUsers(Array.isArray(res.data.users) ? res.data.users : []);
-            setUsersLoadError("");
-          }
-        })
-        .catch((error) => {
-          if (active) {
-            setUsers([]);
-            setUsersLoadError(error instanceof Error ? error.message : "Could not load student accounts.");
-            handleRequestError(error, "Could not load student accounts.");
-          }
-        })
-        .finally(() => {
-          if (active) setUsersLoading(false);
-        });
-    }
     if (adminProfile.role === "super_admin" && section === "leaderboard") {
       loadSection("/api/admin/leaderboard", (data) => setLeaderboard(data.leaderboard || []), "Could not load leaderboard.");
     }
-    if (section === "requests") {
-      loadSection("/api/admin/requests", (data) => setRequests(data.requests || []), "Could not load requests.");
-    }
-
     return () => { active = false; };
   }, [adminProfile.role, handleRequestError, section]);
-  const pageTitle = useMemo(() => section === "study-material-detail"
+  const loadRequests = useCallback(async () => {
+    setRequestsLoading(true);
+    setRequestsError("");
+    try {
+      const response = await adminFetch("/api/admin/requests");
+      if (!response.ok) throw new Error(response.data.error || "Could not load requests.");
+      setRequests(Array.isArray(response.data.requests) ? response.data.requests : []);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Could not load requests.";
+      setRequestsError(message);
+      if (isAdminAuthorizationError(error)) handleRequestError(error, "Could not load requests.");
+    } finally {
+      setRequestsLoading(false);
+    }
+  }, [handleRequestError]);
+
+  useEffect(() => {
+    if (section !== "requests") return;
+    const timer = window.setTimeout(() => { void loadRequests(); }, 0);
+    return () => window.clearTimeout(timer);
+  }, [loadRequests, section]);
+  const pageTitle = useMemo(() => section === "course-detail"
+    ? "Course"
+    : section === "study-material-detail"
     ? "Study materials"
     : section === "flagged-questions"
       ? "Flagged questions"
@@ -249,14 +253,17 @@ export default function AdminDashboardPage({ initialSection = "overview", studyM
       load().catch((error) => handleRequestError(error, "Questions imported, but dashboard data could not be refreshed."));
     } catch (error) { handleRequestError(error, "Question import failed."); }
   }
-  async function updateRequest(id: string, status: string) {
-    try {
-      const res = await adminFetch("/api/admin/requests", { method: "PATCH", body: JSON.stringify({ id, status }) });
-      if (!res.ok) throw new Error(res.data.error || `Could not ${status.toLowerCase()} request.`);
-      setRequests((current) => current.map((item) => item.request.id === id && res.data.request ? { ...item, request: { ...item.request, ...res.data.request } } : item));
-      notify(`Request ${status.toLowerCase()}.`);
-      load().catch((error) => handleRequestError(error, `Request ${status.toLowerCase()}, but dashboard data could not be refreshed.`));
-    } catch (error) { handleRequestError(error, `Could not ${status.toLowerCase()} request.`); }
+  async function updateRequest(id: string, decision: { status: "Approved" | "Declined"; code?: string; title?: string; reasonCode?: string; note?: string }) {
+    const res = await adminFetch("/api/admin/requests", { method: "PATCH", body: JSON.stringify({ id, ...decision }) });
+    if (!res.ok) throw new Error(res.data.error || `Could not ${decision.status.toLowerCase()} request.`);
+    const updatedRequest = {
+      ...res.data.request,
+      createdCourseId: res.data.request.courseId ?? null,
+    };
+    setRequests((current) => current.map((item) => item.request.id === id
+      ? { ...item, request: { ...item.request, ...updatedRequest } }
+      : item));
+    setStats((current) => ({ ...current, pending: Math.max(0, current.pending - 1) }));
   }
   async function selectNotification(notification: NotificationItem) {
     if (notification.link?.startsWith("/") && !notification.link.startsWith("//")) {
@@ -277,11 +284,11 @@ export default function AdminDashboardPage({ initialSection = "overview", studyM
     <aside className={`admin-sidebar ${sidebarOpen ? "open" : ""}`}>
       <div className="admin-brand"><span className="brand-mark">N</span><div><strong>NounStudyHub</strong><small>Admin console</small></div><button className="admin-sidebar-close" onClick={() => setSidebarOpen(false)} aria-label="Close menu">×</button></div>
       <div className="admin-side-label">WORKSPACE</div>
-      {visibleAdminNav.map((item) => <button key={item.key} className={section === item.key || (section === "study-material-detail" && item.key === "study-materials") ? "active" : ""} onClick={() => { changeSection(item.key); setSidebarOpen(false); const paths: Record<string, string> = { overview: "/admin/dashboard", users: "/admin/users", courses: "/admin/courses", summaries: "/admin/summaries", questions: "/admin/questions", "study-materials": "/admin/study-materials", "flagged-questions": "/admin/flagged-questions", requests: "/admin/requested-courses" }; if (paths[item.key]) router.push(paths[item.key]); }}><span>{item.key === "study-materials" ? <BookOpen size={16} aria-hidden="true"/> : item.icon}</span>{item.label}{item.key === "requests" && stats.pending > 0 && <b>{stats.pending}</b>}{item.key === "flagged-questions" && stats.flaggedPending > 0 && <b>{stats.flaggedPending}</b>}</button>)}
+      {visibleAdminNav.map((item) => <button key={item.key} className={section === item.key || (section === "study-material-detail" && item.key === "study-materials") || (section === "course-detail" && item.key === "courses") ? "active" : ""} onClick={() => { changeSection(item.key); setSidebarOpen(false); const paths: Record<string, string> = { overview: "/admin/dashboard", users: "/admin/users", courses: "/admin/courses", summaries: "/admin/summaries", questions: "/admin/questions", "study-materials": "/admin/study-materials", "flagged-questions": "/admin/flagged-questions", requests: "/admin/requested-courses" }; if (paths[item.key]) router.push(paths[item.key]); }}><span>{item.key === "study-materials" ? <BookOpen size={16} aria-hidden="true"/> : item.icon}</span>{item.label}{item.key === "requests" && stats.pending > 0 && <b>{stats.pending}</b>}{item.key === "flagged-questions" && stats.flaggedPending > 0 && <b>{stats.flaggedPending}</b>}</button>)}
       <div className="admin-sidebar-bottom"><button onClick={() => notify("Settings are coming soon.")}><span>⚙</span>Settings</button><button onClick={logout}><span>↗</span>Log out</button></div>
     </aside>
-    <main className="admin-main">
-      <header className={`admin-header ${section === "flagged-questions" ? "flagged-admin-header" : ""}${section === "overview" ? " dashboard-admin-header" : ""}${section === "questions" ? " questions-admin-header" : ""}`}><button className="admin-menu-button" onClick={() => { setSidebarOpen(true); window.dispatchEvent(new Event("admin-sidebar-open")); }} aria-label="Open menu">☰</button>{section === "flagged-questions" ? <div className="flagged-admin-header-title"><span className="admin-breadcrumb">ADMIN / {pageTitle.toUpperCase()}</span><h1>{pageTitle}</h1></div> : section === "overview" ? <div className="dashboard-admin-title"><span className="admin-breadcrumb">ADMIN / {pageTitle.toUpperCase()}</span><h1>{pageTitle}</h1></div> : section === "questions" ? <div className="questions-admin-title"><span className="admin-breadcrumb">ADMIN / {pageTitle.toUpperCase()}</span><h1>{pageTitle}</h1></div> : <div><span className="admin-breadcrumb">ADMIN / {pageTitle.toUpperCase()}</span><h1>{pageTitle}</h1></div>}<div className="admin-header-actions"><NotificationCenter role="admin" onSelect={selectNotification}/><span className="admin-user-label">{adminLabel}</span><button className="admin-exit-button" aria-label="Log out" title="Log out" onClick={logout}><ExitIcon/></button></div></header>
+    <main className={`admin-main${section === "courses" || section === "course-detail" ? " admin-course-library-main" : ""}${section === "study-materials" || section === "study-material-detail" ? " admin-study-materials-main" : ""}`}>
+      <header className={`admin-header ${section === "users" ? "users-admin-header" : ""} ${section === "flagged-questions" ? "flagged-admin-header" : ""}${section === "overview" ? " dashboard-admin-header" : ""}${section === "questions" ? " questions-admin-header" : ""}${section === "requests" ? " requested-courses-admin-header" : ""}${section === "course-detail" ? " admin-course-detail-header" : ""}`}><button className="admin-menu-button" onClick={() => { setSidebarOpen(true); window.dispatchEvent(new Event("admin-sidebar-open")); }} aria-label="Open menu">☰</button>{section === "course-detail" && <Link className="admin-course-detail-back" href="/admin/courses" aria-label="Back to courses"><span aria-hidden="true">‹</span></Link>}{section === "flagged-questions" ? <div className="flagged-admin-header-title"><span className="admin-breadcrumb">ADMIN / {pageTitle.toUpperCase()}</span><h1>{pageTitle}</h1></div> : section === "overview" ? <div className="dashboard-admin-title"><span className="admin-breadcrumb">ADMIN / {pageTitle.toUpperCase()}</span><h1>{pageTitle}</h1></div> : section === "questions" ? <div className="questions-admin-title"><span className="admin-breadcrumb">ADMIN / QUESTIONS</span><h1>Questions</h1></div> : section === "requests" ? <div className="requested-courses-admin-title"><span className="admin-breadcrumb">ADMIN / REQUESTED COURSES</span><h1>Requested courses</h1></div> : section === "course-detail" ? <div className="admin-course-detail-header-title"><span className="admin-breadcrumb">ADMIN / COURSES / {courseCode}</span><h1>Course</h1></div> : section === "users" ? <div className="users-admin-header-title"><span className="admin-breadcrumb">ADMIN / USERS</span><h1>Users</h1></div> : <div><span className="admin-breadcrumb">ADMIN / {pageTitle.toUpperCase()}</span><h1>{pageTitle}</h1></div>}<div className="admin-header-actions"><NotificationCenter role="admin" onSelect={selectNotification}/><span className="admin-user-label">{adminLabel}</span><button className="admin-exit-button" aria-label="Log out" title="Log out" onClick={logout}><ExitIcon/></button></div></header>
       {toast && <div className={`admin-toast ${toast.type === "error" ? "admin-toast-error" : ""}`} role={toast.type === "error" ? "alert" : "status"}><span aria-hidden="true">{toast.type === "error" ? "!" : "✓"}</span> {toast.message}</div>}
       <div className="admin-content">
         {section === "overview" && <Overview
@@ -297,15 +304,30 @@ export default function AdminDashboardPage({ initialSection = "overview", studyM
           onReviewRequest={(requestId) => router.push(`/admin/requested-courses?requestId=${encodeURIComponent(requestId)}`)}
         />}
         {section === "courses" && <AdminContentManager section="courses" notify={notify}/>}
-        {section === "summaries" && <AdminContentManager section="summaries" notify={notify}/>}
+        {section === "course-detail" && courseDetailId && initialCourse && <AdminCourseWorkspace courseId={courseDetailId} initialCourse={initialCourse}/>}
+        {section === "summaries" && <AdminSummaryManager notify={notify}/>}
         {section === "questions" && <AdminContentManager section="questions" notify={notify}/>}
-        {section === "study-materials" && <StudyMaterialsOverview courses={courses} onOpen={(id) => router.push(`/admin/study-materials/${id}`)}/>}
+        {section === "study-materials" && <StudyMaterialsOverview
+          courses={courses}
+          loading={dashboardLoading}
+          error={dashboardError}
+          onRetry={() => void load().catch((error) => handleRequestError(error, "Could not load study materials."))}
+        />}
         {section === "study-material-detail" && studyMaterialCourseId && <StudyMaterialsManager courseId={studyMaterialCourseId} onBack={() => router.push("/admin/study-materials")}/>}
         {section === "flagged-questions" && <FlaggedQuestionManager onCountsChange={updateFlaggedCounts}/>}
         {section === "banks" && <><BanksSection courses={courses} form={importForm} setForm={setImportForm} onImport={importCsv} prompt={csvPrompt}/>{importErrors.length > 0 && <div className="admin-import-errors" role="alert"><strong>Import needs attention:</strong><ul>{importErrors.map((message, index) => <li key={`${index}-${message}`}>{message}</li>)}</ul></div>}</>}
         {section === "modules" && <ModulesSection courses={courses} onModules={(id) => router.push(`/admin/modules/${id}`)}/>}
-        {section === "users" && <UsersSection users={users} query={userSearch} setQuery={setUserSearch} loading={usersLoading} error={usersLoadError}/>}
-        {section === "requests" && <RequestsSection requests={requests} onUpdate={updateRequest}/>}
+        {section === "users" && (adminProfile.role === "super_admin"
+          ? <AdminUsersManager/>
+          : <div className="admin-empty" role="alert">You do not have access to student accounts.</div>)}
+        {section === "requests" && <AdminRequestedCourses
+          requests={requests}
+          courses={courses}
+          loading={requestsLoading}
+          error={requestsError}
+          onRetry={() => void loadRequests()}
+          onDecision={updateRequest}
+        />}
         {section === "leaderboard" && <AdminLeaderboard rows={leaderboard} onRequestError={handleRequestError}/>}
       </div>
     </main>
@@ -413,7 +435,7 @@ function Overview({ stats, recentUsers, requests, setSection, adminLabel, canVie
           {pendingRequests.length ? <div className="admin-pending-request-list">{pendingRequests.map((item) => {
             const course = getRequestCourseName(item.request);
             return <div className="admin-pending-request" key={item.request.id}>
-              <div className="admin-pending-request-copy"><strong><span>{course.code}</span>{course.title && <> · {course.title}</>}</strong><small>by {item.user.username} · {formatTimeAgo(item.request.createdAt)}</small></div>
+              <div className="admin-pending-request-copy"><strong><span>{course.code}</span>{course.title && <> · {course.title}</>}</strong><small>by {item.user.username} · {formatTimeAgo(item.request.createdAt)}{item.request.supportersCount ? ` · ${item.request.supportersCount + 1} students need this` : ""}</small></div>
               <button type="button" onClick={() => onReviewRequest(item.request.id)}><span>Review</span></button>
             </div>;
           })}</div> : <div className="admin-requests-caught-up"><CheckCircle2 size={17} aria-hidden="true" /><span>No pending requests. You&apos;re all caught up.</span></div>}
@@ -441,29 +463,6 @@ function Overview({ stats, recentUsers, requests, setSection, adminLabel, canVie
 function CoursesSection({ courses, form, setForm, onCreate, onModules }: { courses: AdminCourse[]; form: { code: string; title: string; description: string }; setForm: (v: { code: string; title: string; description: string }) => void; onCreate: () => void; onModules: (id: string) => void }) { return <><div className="admin-section-intro"><div><h2>Course library</h2><p>Add course-first learning spaces that students can discover instantly.</p></div><button onClick={onCreate}>Create course <span>→</span></button></div><div className="admin-create-form"><div><label>Course code<input value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} placeholder="ECO231"/></label><label>Course title<input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="Micro Economic Theory I"/></label><label>Description<input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="Short course description"/></label></div></div><div className="admin-course-table"><div className="admin-table-head"><span>Course</span><span>Questions</span><span>Content</span><span>Actions</span></div>{courses.map((course) => <div className="admin-table-row" key={course.id}><div><span className="admin-course-mark">{course.code[0]}</span><span><strong>{course.code}</strong><small>{course.title}</small></span></div><span>{course.questionCount}</span><span><span className="admin-content-pill">4 modules</span></span><div><button onClick={() => onModules(course.id)}>Manage modules</button><button>View</button></div></div>)}</div></>; }
 function BanksSection({ courses, form, setForm, onImport, prompt }: { courses: AdminCourse[]; form: { courseId: string; year: string; csv: string }; setForm: (v: { courseId: string; year: string; csv: string }) => void; onImport: () => void; prompt: string }) { const [copied, setCopied] = useState(false); return <><div className="admin-section-intro"><div><h2>Question banks</h2><p>Import valid CSV question sets, year by year. Existing years append safely.</p></div><button onClick={() => document.getElementById("csv-import")?.scrollIntoView()}>+ Add questions</button></div><div className="bank-cards">{courses.map((course) => <div className="bank-card" key={course.id}><span className="admin-course-mark">{course.code[0]}</span><div><strong>{course.code}</strong><small>{course.title}</small></div><b>{course.questionCount} questions</b><span className="bank-years">2023 · 2024 · 2025 · 2026</span></div>)}</div><div id="csv-import" className="import-layout"><div className="admin-panel import-panel"><div className="admin-panel-head"><div><h3>Import CSV questions</h3><p>Validate first, then append to an existing or new year.</p></div><span className="step-badge">01 / 02</span></div><label>Course<select value={form.courseId} onChange={(e) => setForm({ ...form, courseId: e.target.value })}><option value="">Select a course</option>{courses.map((course) => <option key={course.id} value={course.id}>{course.code} · {course.title}</option>)}</select></label><label>Question-bank year<input type="number" value={form.year} onChange={(e) => setForm({ ...form, year: e.target.value })}/></label><label>CSV content<textarea value={form.csv} onChange={(e) => setForm({ ...form, csv: e.target.value })} rows={8} placeholder="question,questionType,optionA,optionB,optionC,optionD,correctAnswer,explanation&#10;…"/></label><button className="admin-primary-button" onClick={onImport}>Validate & import questions <span>→</span></button></div><div className="admin-panel prompt-panel"><div className="admin-panel-head"><div><h3>PDF → CSV prompt</h3><p>Copy this into your preferred AI tool.</p></div><span>AI helper</span></div><pre>{prompt}</pre><button onClick={() => { navigator.clipboard?.writeText(prompt); setCopied(true); setTimeout(() => setCopied(false), 2000); }}>{copied ? "✓ Copied" : "Copy AI prompt"}</button></div></div></>; }
 function ModulesSection({ courses, onModules }: { courses: AdminCourse[]; onModules: (id: string) => void }) { return <><div className="admin-section-intro"><div><h2>Manage modules</h2><p>Open a dedicated course workspace to write summaries and organise modules.</p></div></div><div className="module-admin-cards">{courses.map((course) => <div key={course.id} className="module-admin-card"><span className="admin-course-mark">{course.code[0]}</span><div><strong>{course.code}</strong><small>{course.title}</small></div><span className="module-count">4 modules</span><button onClick={() => onModules(course.id)}>Open workspace →</button></div>)}</div></>; }
-function UsersSection({ users, query, setQuery, loading, error }: { users: { username: string; email: string | null; matriculationNumber: string; phoneNumber: string | null; createdAt: string; isActive: boolean }[]; query: string; setQuery: (v: string) => void; loading: boolean; error: string }) {
-  const [focused, setFocused] = useState(false);
-  const normalized = query.trim().toLowerCase();
-  const filteredUsers = users.filter((user) => `${user.username} ${user.email ?? ""} ${user.matriculationNumber} ${user.phoneNumber ?? ""}`.toLowerCase().includes(normalized));
-  return <>
-    <div className="admin-section-intro"><div><h2>Students</h2><p>Search, review and understand your student community.</p></div>
-      <div className="admin-user-search-wrap"><label className="admin-search">⌕<input value={query} onFocus={() => setFocused(true)} onChange={(event) => { setQuery(event.target.value); setFocused(true); }} onKeyDown={(event) => { if (event.key === "Escape") setFocused(false); }} placeholder="Search username, email, matric number, or phone" aria-label="Search students" role="combobox" aria-autocomplete="list" aria-expanded={focused && Boolean(normalized)} aria-controls="admin-user-suggestions"/></label>
-        {focused && normalized && <div id="admin-user-suggestions" className="admin-user-suggestions" role="listbox">{filteredUsers.slice(0, 8).map((user) => <button type="button" role="option" aria-selected={false} key={user.username} onMouseDown={(event) => event.preventDefault()} onClick={() => { setQuery(user.username); setFocused(false); }}><strong>{user.username}</strong><span>{user.matriculationNumber}</span></button>)}{!loading && !error && !filteredUsers.length && <div className="admin-user-no-results">No results found</div>}</div>}
-      </div>
-    </div>
-    <div className="admin-panel admin-user-table"><div className="admin-table-head"><span>Student</span><span>Email</span><span>Matriculation</span><span>Phone</span><span>Joined</span><span>Status</span></div>{loading ? <div className="admin-empty" role="status">Loading student accounts…</div> : error ? <div className="admin-empty" role="alert">{error}</div> : filteredUsers.map((user) => <div className="admin-table-row" key={user.username}><div><span className="admin-mini-avatar">{user.username[0]}</span><span><strong>{user.username}</strong><small>Student</small></span></div><span className="admin-user-email">{user.email || "No email linked"}</span><span>{user.matriculationNumber}</span><span>{user.phoneNumber || "—"}</span><span>{new Date(user.createdAt).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })}</span><span className="admin-status approved">{user.isActive ? "Active" : "Suspended"}</span></div>)}{!loading && !error && !filteredUsers.length && <div className="admin-empty">{users.length ? "No results found" : "No student accounts found."}</div>}</div>
-  </>;
-}
-function RequestsSection({ requests, onUpdate }: { requests: AdminRequest[]; onUpdate: (id: string, status: string) => Promise<void> }) {
-  const [pendingId, setPendingId] = useState<string | null>(null);
-  async function decide(id: string, status: string) {
-    if (pendingId) return;
-    setPendingId(id);
-    try { await onUpdate(id, status); }
-    finally { setPendingId(null); }
-  }
-  return <><div className="admin-section-intro"><div><h2>Requested courses</h2><p>Listen to what students want to study next.</p></div></div><div className="admin-panel admin-requests-table">{requests.map((item) => <div id={`admin-request-${item.request.id}`} className="admin-request-full" key={item.request.id}><div><strong>{item.request.requestText}</strong><small>{item.user.username} · {new Date(item.request.createdAt).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })}</small></div><span className={`admin-status ${item.request.status.toLowerCase()}`}>{item.request.status}</span><div className="request-actions"><button disabled={pendingId !== null || item.request.status !== "Pending"} onClick={() => void decide(item.request.id, "Approved")}>{pendingId === item.request.id ? "Saving…" : "Approve"}</button><button disabled={pendingId !== null || item.request.status !== "Pending"} onClick={() => void decide(item.request.id, "Declined")}>{pendingId === item.request.id ? "Saving…" : "Decline"}</button></div></div>)}{!requests.length && <div className="admin-empty">No course requests to review.</div>}</div></>;
-}
 function AdminLeaderboard({ rows, onRequestError }: { rows: AdminLeaderboardRow[]; onRequestError: (error: unknown, fallback: string) => void }) {
   const router = useRouter();
   const period = useSyncExternalStore(subscribeToLeaderboardPeriod, getLeaderboardPeriodFromUrl, getServerLeaderboardPeriod);

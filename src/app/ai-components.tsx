@@ -22,6 +22,19 @@ type PracticeQuestion = {
   sourcePages: number[];
 };
 
+const aiPracticeOptions = [
+  { count: 10, minutes: 10 },
+  { count: 20, minutes: 20 },
+  { count: 30, minutes: 30 },
+  { count: 40, minutes: 40 },
+  { count: 50, minutes: 50 },
+  { count: 60, minutes: 60 },
+  { count: 70, minutes: 65 },
+  { count: 80, minutes: 70 },
+  { count: 90, minutes: 75 },
+  { count: 100, minutes: 80 },
+] as const;
+
 async function requestAi<T>(path: string, body: unknown): Promise<T> {
   const response = await fetch(path, {
     method: "POST",
@@ -948,7 +961,8 @@ export function AiPracticePanel({
   const courseSearchRef = useRef<HTMLInputElement>(null);
   const submitRef = useRef<() => Promise<void>>(async () => undefined);
   const submissionStartedRef = useRef(false);
-  const durationSeconds = Number(count) * 60;
+  const durationMinutes = aiPracticeOptions.find((option) => option.count === Number(count))?.minutes ?? 10;
+  const durationSeconds = durationMinutes * 60;
   const sortedCourses = useMemo(
     () => [...courses].sort((a, b) => Number(Boolean(b.favorite)) - Number(Boolean(a.favorite)) || a.code.localeCompare(b.code)),
     [courses],
@@ -998,17 +1012,20 @@ export function AiPracticePanel({
     setSecondsRemaining(0);
     submissionStartedRef.current = false;
     try {
-      const data = await requestAi<{ attemptId: string; practice: { questions: PracticeQuestion[] }; usage: Usage }>("/api/ai/practice", {
+      const data = await requestAi<{ attemptId: string; endsAt?: string | null; practice: { questions: PracticeQuestion[] }; usage: Usage }>("/api/ai/practice", {
         courseId,
         topic: topic.trim(),
         count: Number(count),
+        minutes: durationMinutes,
         questionType,
       });
       if (!data.attemptId || !Array.isArray(data.practice?.questions) || data.practice.questions.length !== Number(count)) {
         throw new Error("The generated practice set was incomplete. Please try again.");
       }
       setQuestions(data.practice.questions);
-      setSecondsRemaining(durationSeconds);
+      setSecondsRemaining(data.endsAt
+        ? Math.max(0, Math.ceil((Date.parse(data.endsAt) - Date.now()) / 1000))
+        : durationSeconds);
       setAttemptId(data.attemptId);
       setRemaining(data.usage.remaining);
     } catch (requestError) {
@@ -1198,7 +1215,7 @@ export function AiPracticePanel({
             <div className="ai-practice-field">
               <span className="ai-practice-field-label"><b>4</b> Questions and time</span>
               <div className="ai-practice-count-options" role="radiogroup" aria-label="Question count and time">
-                {[10, 20, 30, 40, 50].map((value) => (
+                {aiPracticeOptions.map(({ count: value, minutes }) => (
                   <button
                     type="button"
                     role="radio"
@@ -1206,14 +1223,14 @@ export function AiPracticePanel({
                     className={count === String(value) ? "selected" : ""}
                     key={value}
                     onClick={() => setCount(String(value))}
-                  ><strong>{value}</strong><small>{value} mins</small></button>
+                  ><strong>{value}</strong><small>{minutes} mins</small></button>
                 ))}
               </div>
             </div>
 
             <div className="ai-practice-summary" aria-live="polite">
               <Clock size={17} aria-hidden="true" />
-              <span>{Number(count)} questions · {Number(count)} mins · {questionTypeLabel}{topic.trim() ? ` · ${topic.trim()}` : ""}</span>
+              <span>{Number(count)} questions · {durationMinutes} mins · {questionTypeLabel}{topic.trim() ? ` · ${topic.trim()}` : ""}</span>
             </div>
           </div>
           {error && !questions.length && (

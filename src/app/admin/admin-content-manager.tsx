@@ -4,20 +4,23 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { BookOpen, ChevronDown, ChevronRight, ListChecks, Search, Upload, X } from "lucide-react";
+import { BookOpen, CalendarDays, ChevronDown, ChevronRight, ListChecks, MoreHorizontal, Plus, Search, Sparkles, Upload, X } from "lucide-react";
 import "./admin-content.css";
 import { TrashIcon } from "../student-data-views";
-import csvPrompt from "./question-csv-prompt";
-import { getImportErrorMessage, QUESTION_CSV_HEADERS, stringifyQuestionCsv } from "@/lib/question-csv";
+import QuestionImportSheet from "./question-import-sheet";
+import { getImportErrorMessage } from "@/lib/question-csv";
 import { normalizeStudyMarkdown } from "@/lib/markdown-headings";
 import { redirectOnAdminUnauthorized } from "@/lib/admin-client";
 
 type Section = "courses" | "summaries" | "questions";
 type Course = { id: string; code: string; title: string; description: string; moduleCount: number; unitCount: number; questionCount: number };
-type Module = { id: string; title: string; position: number; unitCount: number };
-type Unit = { id: string; title: string; content: string };
-type Bank = { id: string; year: number; questionCount: number };
+type Module = { id: string; title: string; position: number; unitCount: number; status?: "draft" | "published" | "rejected"; source?: "ai" | "manual"; coverage?: unknown; needsReview?: unknown[] };
+type Unit = { id: string; title: string; content: string; blocks?: unknown[]; status?: "draft" | "published" | "rejected"; source?: "ai" | "manual"; coverage?: unknown; needsReview?: unknown[] };
+type Bank = { id: string; year: number | null; name?: string; source?: string; questionCount: number };
+type BankQuestion = { id: string; question: string; questionType: "MCQ" | "FBQ" | "TF"; optionA?: string | null; optionB?: string | null; optionC?: string | null; optionD?: string | null; correctAnswer: string; explanation?: string | null };
+type BankDetail = { bank: Bank; questions: BankQuestion[]; page: number; pageSize: number; total: number };
 type Dialog = { mode: "add" | "edit" | "view"; unit?: Unit };
+type CourseFilter = "all" | "with-questions" | "no-questions";
 
 async function adminRequest(url: string, options?: RequestInit) {
   const response = await fetch(url, { ...options, headers: { "Content-Type": "application/json", ...(options?.headers ?? {}) } });
@@ -32,6 +35,7 @@ export default function AdminContentManager({ section, notify }: { section: Sect
   const [courseListLoading, setCourseListLoading] = useState(true);
   const [courseListError, setCourseListError] = useState("");
   const [search, setSearch] = useState("");
+  const [courseFilter, setCourseFilter] = useState<CourseFilter>("all");
   const [searchOpen, setSearchOpen] = useState(false);
   const [selectedCourse, setSelectedCourse] = useState<Course | null>(null);
   const [modules, setModules] = useState<Module[]>([]);
@@ -39,6 +43,7 @@ export default function AdminContentManager({ section, notify }: { section: Sect
   const [selectedModuleToDelete, setSelectedModuleToDelete] = useState<Module | null>(null);
   const [units, setUnits] = useState<Unit[]>([]);
   const [banks, setBanks] = useState<Bank[]>([]);
+  const [bankDetail, setBankDetail] = useState<BankDetail | null>(null);
   const [selectedBankToDelete, setSelectedBankToDelete] = useState<Bank | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [moduleTitle, setModuleTitle] = useState("");
@@ -46,14 +51,10 @@ export default function AdminContentManager({ section, notify }: { section: Sect
   const [courseForm, setCourseForm] = useState({ code: "", title: "", description: "" });
   const [showCourseForm, setShowCourseForm] = useState(false);
   const [showQuestionImport, setShowQuestionImport] = useState(false);
-  const [questionMode, setQuestionMode] = useState<"single" | "bulk">("bulk");
-  const [singleQuestion, setSingleQuestion] = useState({ question: "", questionType: "MCQ" as "MCQ" | "FBQ" | "TF", optionA: "", optionB: "", optionC: "", optionD: "", correctAnswer: "A", explanation: "" });
-  const [questionYear, setQuestionYear] = useState(String(new Date().getFullYear()));
-  const [csv, setCsv] = useState("");
-  const [questionImportErrors, setQuestionImportErrors] = useState<string[]>([]);
+  const [questionSheetYear, setQuestionSheetYear] = useState<number | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [convertingPdf, setConvertingPdf] = useState(false);
+  const [summaryBatch, setSummaryBatch] = useState<{ status: string; counts?: { modules: number; units: number; needsReview: number }; progress?: unknown; error?: string } | null>(null);
 
   async function refreshCourses() {
     const data = await adminRequest("/api/admin/courses");
@@ -100,28 +101,43 @@ export default function AdminContentManager({ section, notify }: { section: Sect
     return () => window.clearTimeout(timer);
   }, [loadCourseList]);
 
-  const sortedCourses = useMemo(() => [...courses].sort((a, b) => `${a.code} ${a.title}`.localeCompare(`${b.code} ${b.title}`)), [courses]);
+  useEffect(() => {
+    const message = window.sessionStorage.getItem("adminCourseToast");
+    if (message) {
+      window.sessionStorage.removeItem("adminCourseToast");
+      notify(message);
+    }
+  }, [notify]);
+
+  const sortedCourses = useMemo(() => [...courses].sort((a, b) => a.code.localeCompare(b.code) || a.title.localeCompare(b.title)), [courses]);
   const matchingCourses = useMemo(() => {
     const query = search.trim().toLowerCase();
-    if (!query) return sortedCourses;
-    return sortedCourses.filter((course) => `${course.code} ${course.title}`.toLowerCase().includes(query)).sort((first, second) => {
-      const firstStartsWith = `${first.code} ${first.title}`.toLowerCase().startsWith(query);
-      const secondStartsWith = `${second.code} ${second.title}`.toLowerCase().startsWith(query);
-      return Number(secondStartsWith) - Number(firstStartsWith) || `${first.code} ${first.title}`.localeCompare(`${second.code} ${second.title}`);
+    return sortedCourses.filter((course) => {
+      const matchesSearch = !query || `${course.code} ${course.title}`.toLowerCase().includes(query);
+      const matchesFilter = courseFilter === "all"
+        || (courseFilter === "with-questions" && course.questionCount > 0)
+        || (courseFilter === "no-questions" && course.questionCount === 0);
+      return matchesSearch && matchesFilter;
     });
-  }, [search, sortedCourses]);
+  }, [courseFilter, search, sortedCourses]);
 
   async function openCourse(course: Course) {
     setSearchOpen(false);
     setBusy(true);
     try {
       if (section === "summaries") {
-        const data = await adminRequest(`/api/admin/modules?courseId=${course.id}`);
-        setModules(data.modules);
+        const data = await adminRequest(`/api/admin/summaries?course=${course.id}`);
+        setSummaryBatch(data.batch ?? null);
+        setModules(data.modules?.map((module: Module & { units?: Unit[] }) => ({
+          ...module,
+          unitCount: module.units?.length ?? 0,
+        })) ?? []);
       }
       if (section === "questions") {
         const data = await adminRequest(`/api/admin/questions?courseId=${course.id}`);
         setBanks(data.banks);
+        setBankDetail(null);
+        setBankDetail(null);
       }
       setSelectedCourse(course);
       setSelectedModule(null);
@@ -139,19 +155,52 @@ export default function AdminContentManager({ section, notify }: { section: Sect
     finally { setBusy(false); }
   }
 
+  async function generateSummaryDrafts() {
+    if (!selectedCourse) return;
+    await runMutation(async () => {
+      const data = await adminRequest("/api/admin/summaries/generate", {
+        method: "POST",
+        body: JSON.stringify({ courseId: selectedCourse.id }),
+      });
+      setSummaryBatch(data.batch);
+      notify("Summary draft generation started.");
+      const refreshed = await adminRequest(`/api/admin/summaries?course=${selectedCourse.id}`);
+      setSummaryBatch(refreshed.batch ?? null);
+      setModules(refreshed.modules?.map((module: Module & { units?: Unit[] }) => ({ ...module, unitCount: module.units?.length ?? 0 })) ?? []);
+    }, "Could not start summary generation.");
+  }
+
+  async function approveSummaryDrafts() {
+    if (!selectedCourse) return;
+    await runMutation(async () => {
+      const data = await adminRequest("/api/admin/summaries/approve", {
+        method: "POST",
+        body: JSON.stringify({ courseId: selectedCourse.id }),
+      });
+      setSummaryBatch((current) => current ? { ...current, status: "approved" } : current);
+      notify(`${data.notifiedStudents ?? 0} student notification${data.notifiedStudents === 1 ? "" : "s"} sent.`);
+      await refreshCourses();
+    }, "Could not approve summary drafts.");
+  }
+
+  async function rejectSummaryDrafts() {
+    if (!selectedCourse || !window.confirm("Reject the generated summary drafts?")) return;
+    await runMutation(async () => {
+      await adminRequest("/api/admin/summaries/reject", {
+        method: "POST",
+        body: JSON.stringify({ courseId: selectedCourse.id }),
+      });
+      setSummaryBatch((current) => current ? { ...current, status: "failed" } : current);
+      notify("Summary drafts rejected.");
+      await refreshCourses();
+    }, "Could not reject summary drafts.");
+  }
+
   function backToCourses() {
     setSelectedCourse(null);
     setSelectedModule(null);
+    setShowQuestionImport(false);
     setSearch("");
-  }
-
-  async function deleteCourse(course: Course) {
-    if (!window.confirm(`Delete ${course.code} ${course.title} and all of its content?`)) return;
-    await runMutation(async () => {
-      await adminRequest(`/api/admin/courses?id=${course.id}`, { method: "DELETE" });
-      setCourses((current) => current.filter((item) => item.id !== course.id));
-      await refreshAfterSave("Course and its content deleted.", refreshCourses);
-    }, "Could not delete course.");
   }
 
   async function createCourse(event: React.FormEvent<HTMLFormElement>) {
@@ -225,57 +274,27 @@ export default function AdminContentManager({ section, notify }: { section: Sect
     }, "Could not delete unit.");
   }
 
-  async function importQuestions(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function refreshAfterQuestionImport(message: string) {
+    notify(message);
     if (!selectedCourse) return;
-    await runMutation(async () => {
-      const singleCsv = stringifyQuestionCsv([
-        QUESTION_CSV_HEADERS,
-        [singleQuestion.question, singleQuestion.questionType, singleQuestion.questionType === "FBQ" ? "" : singleQuestion.optionA, singleQuestion.questionType === "FBQ" ? "" : singleQuestion.optionB, singleQuestion.questionType === "MCQ" ? singleQuestion.optionC : "", singleQuestion.questionType === "MCQ" ? singleQuestion.optionD : "", singleQuestion.correctAnswer, singleQuestion.explanation],
-      ]);
-      let data;
-      try {
-        data = await adminRequest("/api/admin/import", { method: "POST", body: JSON.stringify({ courseId: selectedCourse.id, year: questionYear, csv: questionMode === "single" ? singleCsv : csv }) });
-      } catch (error) {
-        setQuestionImportErrors([error instanceof Error ? error.message : "Question import failed."]);
-        throw error;
-      }
-      setQuestionImportErrors([]);
-      setBanks((current) => {
-        const year = Number(questionYear);
-        const existing = current.find((bank) => bank.year === year);
-        return existing
-          ? current.map((bank) => bank.id === existing.id ? { ...bank, questionCount: bank.questionCount + data.imported } : bank)
-          : [...current, { id: data.bankId, year, questionCount: data.imported }].sort((a, b) => a.year - b.year);
-      });
-      setCsv("");
-      setSingleQuestion({ question: "", questionType: "MCQ", optionA: "", optionB: "", optionC: "", optionD: "", correctAnswer: "A", explanation: "" });
-      setShowQuestionImport(false);
-      await refreshAfterSave(`${data.imported} questions imported${data.invalid ? `; ${data.invalid} invalid rows skipped` : ""}.`, async () => {
-        const bankData = await adminRequest(`/api/admin/questions?courseId=${selectedCourse.id}`);
-        setBanks(bankData.banks);
-        await refreshCourses();
-      });
-    }, "Question import failed.");
+    try {
+      const bankData = await adminRequest(`/api/admin/questions?courseId=${selectedCourse.id}`);
+      setBanks(bankData.banks);
+      await refreshCourses();
+    } catch (error) {
+      notify(`Import succeeded, but the question list could not refresh: ${error instanceof Error ? error.message : "Please reload."}`);
+    }
   }
 
-  async function convertPdf(file: File | undefined) {
-    if (!file || convertingPdf) return;
-    setConvertingPdf(true);
+  async function showQuestionBank(bank: Bank, page = 1) {
+    setBusy(true);
     try {
-      const formData = new FormData();
-      formData.append("file", file);
-      const response = await fetch("/api/admin/convert-pdf", { method: "POST", body: formData });
-      redirectOnAdminUnauthorized(response);
-      const data = await response.json() as { csv?: string; error?: string; chunks?: number };
-      if (!response.ok) throw new Error(data.error || "PDF conversion failed.");
-      if (typeof data.csv !== "string" || !data.csv.trim()) throw new Error("The PDF did not contain any complete questions to convert.");
-      setCsv(data.csv);
-      notify(`PDF converted${data.chunks ? ` in ${data.chunks} chunks` : ""}. Review the CSV before importing.`);
+      const data = await adminRequest(`/api/admin/questions?bankId=${bank.id}&page=${page}`);
+      setBankDetail(data);
     } catch (error) {
-      notify(error instanceof Error ? error.message : "PDF conversion failed.");
+      notify(error instanceof Error ? error.message : "Could not load question bank.");
     } finally {
-      setConvertingPdf(false);
+      setBusy(false);
     }
   }
 
@@ -286,6 +305,7 @@ export default function AdminContentManager({ section, notify }: { section: Sect
     try {
       await adminRequest(`/api/admin/questions?id=${bank.id}`, { method: "DELETE" });
       setBanks((current) => current.filter((item) => item.id !== bank.id));
+      setBankDetail((current) => current?.bank.id === bank.id ? null : current);
       await refreshAfterSave("Question bank deleted.", refreshCourses);
       setSelectedBankToDelete(null);
     } catch (error) {
@@ -297,7 +317,7 @@ export default function AdminContentManager({ section, notify }: { section: Sect
 
   const heading = section === "courses" ? "Course library" : section === "summaries" ? "Course summaries" : "Questions";
 
-  return <section className="admin-content-manager" aria-busy={saving}>
+  return <section className={`admin-content-manager${section === "courses" ? " admin-course-library" : ""}`} aria-busy={saving}>
     {saving && <div className="admin-saving-status" role="status">Saving changes…</div>}
     <fieldset className="admin-manager-fieldset" disabled={saving}>
     {!selectedCourse ? section === "questions" ? <QuestionCourseList
@@ -310,49 +330,111 @@ export default function AdminContentManager({ section, notify }: { section: Sect
       onRetry={() => void loadCourseList()}
     /> : <>
       <div className="admin-section-intro admin-manager-heading">
-        <div><h2>{heading}</h2><p>{section === "courses" ? "Browse course content and manage the study catalogue." : "Choose a course to organise its modules and study units."}</p></div>
+        <div><h2>{heading}</h2><p>{section === "courses" ? "Tap a course to manage its modules, units and questions." : "Choose a course to organise its modules and study units."}</p></div>
         {section === "courses" && <button onClick={() => setShowCourseForm((value) => !value)}>{showCourseForm ? "Cancel" : "+ Add Course"}</button>}
       </div>
-      <div className="admin-course-picker">
-        <label htmlFor="course-search">Search courses</label>
-        <input id="course-search" role="combobox" aria-autocomplete="list" aria-controls="admin-course-suggestions" aria-expanded={searchOpen} value={search} onFocus={() => setSearchOpen(true)} onChange={(event) => { setSearch(event.target.value); setSearchOpen(true); }} onKeyDown={(event) => { if (event.key === "Escape") setSearchOpen(false); if (event.key === "Enter" && matchingCourses[0]) { event.preventDefault(); if (section !== "courses") void openCourse(matchingCourses[0]); else setSearchOpen(false); } }} placeholder="Search by course code or name" autoComplete="off" />
+      <div className={`admin-course-picker${section === "courses" ? " summary-search admin-course-library-search" : ""}`}>
+        {section === "courses" ? <Search size={18} aria-hidden="true" /> : <label htmlFor="course-search">Search courses</label>}
+        <input id="course-search" aria-label="Search by course code or name" role="combobox" aria-autocomplete="list" aria-controls="admin-course-suggestions" aria-expanded={searchOpen} value={search} onFocus={() => setSearchOpen(true)} onChange={(event) => { setSearch(event.target.value); setSearchOpen(true); }} onKeyDown={(event) => { if (event.key === "Escape") setSearchOpen(false); if (event.key === "Enter" && matchingCourses[0]) { event.preventDefault(); if (section !== "courses") void openCourse(matchingCourses[0]); else setSearchOpen(false); } }} placeholder="Search by course code or name" autoComplete="off" />
         {searchOpen && <div id="admin-course-suggestions" className="admin-course-suggestions" role="listbox">{matchingCourses.slice(0, 8).map((course) => <button type="button" role="option" aria-selected={false} key={course.id} onMouseDown={(event) => event.preventDefault()} onClick={() => section === "courses" ? setSearchOpen(false) : void openCourse(course)}><strong>{course.code}</strong><span>{course.title}</span></button>)}{!matchingCourses.length && <span className="admin-empty">No results found</span>}</div>}
       </div>
+      {section === "courses" && <div className="admin-course-library-filters summary-filter-row" role="group" aria-label="Filter courses">
+        {([
+          ["all", "All", courses.length],
+          ["with-questions", "With questions", courses.filter((course) => course.questionCount > 0).length],
+          ["no-questions", "No questions", courses.filter((course) => course.questionCount === 0).length],
+        ] as const).map(([value, label, count]) => <button type="button" key={value} aria-pressed={courseFilter === value} className={courseFilter === value ? "active" : ""} onClick={() => setCourseFilter(value)}>{label}<span>{count}</span></button>)}
+      </div>}
       {showCourseForm && <form className="admin-create-form" onSubmit={createCourse}><div><label>Course code<input required maxLength={20} value={courseForm.code} onChange={(event) => setCourseForm({ ...courseForm, code: event.target.value })} placeholder="ECO231" /></label><label>Course title<input required maxLength={160} value={courseForm.title} onChange={(event) => setCourseForm({ ...courseForm, title: event.target.value })} placeholder="Introduction to Economics" /></label><label>Description<input value={courseForm.description} onChange={(event) => setCourseForm({ ...courseForm, description: event.target.value })} placeholder="Short course description" /></label></div><button type="submit">Save course</button></form>}
-      <div className="admin-course-list">{matchingCourses.map((course) => <article className="admin-course-row" key={course.id}>
-        {section !== "courses" ? <button className="admin-course-row-main" onClick={() => void openCourse(course)}><strong>{course.code} {course.title}</strong><small>{section === "summaries" ? `${course.moduleCount} modules · ${course.unitCount} units` : `${course.questionCount} questions`}</small></button> : <div className="admin-course-row-main"><strong>{course.code} {course.title}</strong><small>{course.moduleCount} modules · {course.unitCount} units · {course.questionCount} questions</small></div>}
-        {section === "courses" && <button className="admin-icon-button admin-delete-button" aria-label={`Delete ${course.code} ${course.title}`} title="Delete course" onClick={() => void deleteCourse(course)}><TrashIcon/></button>}
-      </article>)}{!matchingCourses.length && <div className="admin-empty">No courses found.</div>}</div>
+      {section === "courses" ? <div className="admin-course-list admin-course-library-list">
+        {courseListLoading ? <div className="admin-course-library-skeletons" role="status" aria-label="Loading courses">{[0, 1, 2].map((item) => <div key={item}/>)}</div>
+          : courseListError ? <div className="admin-course-library-error" role="alert">{courseListError}<button type="button" onClick={() => void loadCourseList()}>Retry</button></div>
+            : matchingCourses.map((course) => <Link className="admin-course-library-card" href={`/admin/courses/${course.id}`} key={course.id}>
+              <span className="admin-course-library-copy"><strong>{course.code}</strong><b>{course.title}</b><small>{course.moduleCount} modules · {course.unitCount} units</small></span>
+              <span className={`admin-course-question-pill${course.questionCount ? "" : " empty"}`}>{course.questionCount ? `${course.questionCount} questions` : "No questions"}</span>
+              <ChevronRight className="admin-course-library-chevron" size={19} aria-hidden="true"/>
+            </Link>)}
+        {!courseListLoading && !courseListError && !matchingCourses.length && <div className="admin-course-library-empty">{search.trim() ? "No courses match your search." : "No courses found."}</div>}
+      </div> : <div className="admin-course-list">{matchingCourses.map((course) => <article className="admin-course-row" key={course.id}>
+        <button className="admin-course-row-main" onClick={() => void openCourse(course)}><strong>{course.code} {course.title}</strong><small>{section === "summaries" ? `${course.moduleCount} modules · ${course.unitCount} units` : `${course.questionCount} questions`}</small></button>
+      </article>)}{!matchingCourses.length && <div className="admin-empty">No courses found.</div>}</div>}
+      {section === "courses" && !courseListLoading && !courseListError && <p className="admin-course-library-footer">Showing {matchingCourses.length} of {courses.length} courses</p>}
     </> : <>
-      <button className="admin-text-back" onClick={selectedModule ? () => setSelectedModule(null) : backToCourses}>← {selectedModule ? selectedCourse.code : "All courses"}</button>
-      <div className="admin-section-intro admin-manager-heading"><div><h2>{selectedCourse.code} {selectedCourse.title}{selectedModule ? ` / ${selectedModule.title}` : ""}</h2><p>{selectedModule ? `${units.length} units` : section === "summaries" ? `${modules.length} modules · ${selectedCourse.unitCount} units` : `${selectedCourse.questionCount} questions`}</p></div>
+      <button className={section === "questions" ? "admin-question-back-pill" : "admin-text-back"} onClick={selectedModule ? () => setSelectedModule(null) : section === "questions" && bankDetail ? () => setBankDetail(null) : backToCourses}><ChevronRight size={14} className="admin-question-back-chevron" aria-hidden="true" />{selectedModule ? selectedCourse.code : section === "questions" && bankDetail ? "Question banks" : "All courses"}</button>
+      {section === "questions" && bankDetail ? <div className="admin-question-bank-detail-heading">
+        <div><span>QUESTION BANK</span><h2>{bankDetail.bank.name || (bankDetail.bank.year ? `${bankDetail.bank.year} questions` : "AI-generated practice questions")}</h2><p>{bankDetail.total.toLocaleString("en-US")} questions · {bankDetail.bank.source === "ai_summary" ? "AI-generated" : "Past questions"} · {selectedCourse.code}</p></div>
+        <button type="button" className="admin-icon-button admin-delete-button" aria-label="Delete question bank" title="Delete question bank" onClick={() => setSelectedBankToDelete(bankDetail.bank)}><TrashIcon/></button>
+      </div> : section === "questions" ? <div className="admin-question-course-detail-heading">
+        <div className="admin-question-course-detail-copy">
+          <span>{selectedCourse.code}</span>
+          <h2>{selectedCourse.title}</h2>
+          <div className="admin-question-course-chips">
+            <span><ListChecks size={14} aria-hidden="true" />{selectedCourse.questionCount.toLocaleString("en-US")} {selectedCourse.questionCount === 1 ? "question" : "questions"}</span>
+            <span>{banks.length} {banks.length === 1 ? "bank" : "banks"}</span>
+          </div>
+        </div>
+        <button type="button" className="admin-question-add-button" onClick={() => { setQuestionSheetYear(undefined); setShowQuestionImport(true); }}><Plus size={17}/> Add questions</button>
+      </div> : <div className="admin-section-intro admin-manager-heading"><div><h2>{selectedCourse.code} {selectedCourse.title}{selectedModule ? ` / ${selectedModule.title}` : ""}</h2><p>{selectedModule ? `${units.length} units` : `${modules.length} modules · ${selectedCourse.unitCount} units`}</p></div>
+        {section === "summaries" && !selectedModule && <div className="admin-row-actions">
+          <button type="button" onClick={() => void generateSummaryDrafts()}>Generate drafts</button>
+          {summaryBatch?.status === "ready_for_review" && <><button type="button" onClick={() => void approveSummaryDrafts()}>Approve all</button><button type="button" onClick={() => void rejectSummaryDrafts()}>Reject</button></>}
+        </div>}
         {section === "summaries" && !selectedModule && <button onClick={() => setDialog({ mode: "add" })}>+ Add Module</button>}
         {section === "summaries" && selectedModule && <button onClick={() => { setUnitForm({ title: "", content: "" }); setDialog({ mode: "add" }); }}>+ Add Unit</button>}
-        {section === "questions" && <button onClick={() => setShowQuestionImport((value) => !value)}>+ Add Questions</button>}
-      </div>
+      </div>}
       {busy && <div className="admin-empty">Loading…</div>}
-      {section === "summaries" && !selectedModule && <div className="admin-course-list">{modules.map((module, index) => <article className="admin-course-row" key={module.id}><button className="admin-course-row-main" onClick={() => void openModule(module)}><strong>{index + 1}. {module.title}</strong><small>{module.unitCount} units</small></button><button className="admin-icon-button admin-delete-button" aria-label={`Delete module ${module.title}`} title="Delete module" onClick={() => setSelectedModuleToDelete(module)}><TrashIcon/></button></article>)}{!modules.length && <div className="admin-empty">No modules added yet.</div>}</div>}
-      {section === "summaries" && selectedModule && <div className="admin-course-list">{units.map((unit, index) => <article className="admin-course-row" key={unit.id}><button className="admin-course-row-main" onClick={() => setDialog({ mode: "view", unit })}><strong>{index + 1}. {unit.title}</strong></button><div className="admin-row-actions"><button className="admin-icon-button" aria-label={`Edit ${unit.title}`} title="Edit unit" onClick={() => { setUnitForm({ title: unit.title, content: unit.content }); setDialog({ mode: "edit", unit }); }}>✎</button><button className="admin-icon-button admin-delete-button" aria-label={`Delete ${unit.title}`} title="Delete unit" onClick={() => void deleteUnit(unit)}><TrashIcon/></button></div></article>)}{!units.length && <div className="admin-empty">No units added yet.</div>}</div>}
+      {section === "summaries" && summaryBatch && <div className="admin-empty">Batch: {summaryBatch.status}{summaryBatch.counts ? ` · ${summaryBatch.counts.modules} modules · ${summaryBatch.counts.units} units · ${summaryBatch.counts.needsReview} need review` : ""}{summaryBatch.error ? ` · ${summaryBatch.error}` : ""}</div>}
+      {section === "summaries" && !selectedModule && <div className="admin-course-list">{modules.map((module, index) => <article className="admin-course-row" key={module.id}><button className="admin-course-row-main" onClick={() => void openModule(module)}><strong>{index + 1}. {module.title}</strong><small>{module.unitCount} units · {module.status ?? "published"}{module.source === "ai" ? " · AI" : ""}</small></button><button className="admin-icon-button admin-delete-button" aria-label={`Delete module ${module.title}`} title="Delete module" onClick={() => setSelectedModuleToDelete(module)}><TrashIcon/></button></article>)}{!modules.length && <div className="admin-empty">No modules added yet.</div>}</div>}
+      {section === "summaries" && selectedModule && <div className="admin-course-list">{units.map((unit, index) => <article className="admin-course-row" key={unit.id}><button className="admin-course-row-main" onClick={() => setDialog({ mode: "view", unit })}><strong>{index + 1}. {unit.title}</strong><small>{unit.status ?? "published"}{unit.source === "ai" ? " · AI" : ""}{unit.needsReview?.length ? ` · ${unit.needsReview.length} review notes` : ""}</small></button><div className="admin-row-actions"><button className="admin-icon-button" aria-label={`Edit ${unit.title}`} title="Edit unit" onClick={() => { setUnitForm({ title: unit.title, content: unit.content }); setDialog({ mode: "edit", unit }); }}>✎</button><button className="admin-icon-button admin-delete-button" aria-label={`Delete ${unit.title}`} title="Delete unit" onClick={() => void deleteUnit(unit)}><TrashIcon/></button></div></article>)}{!units.length && <div className="admin-empty">No units added yet.</div>}</div>}
       {section === "questions" && <>
-        {showQuestionImport && <form className="admin-question-import" onSubmit={importQuestions}>
-          <div className="admin-question-mode"><button type="button" aria-pressed={questionMode === "single"} onClick={() => setQuestionMode("single")}>One question</button><button type="button" aria-pressed={questionMode === "bulk"} onClick={() => setQuestionMode("bulk")}>Bulk CSV</button></div>
-          <label>Question year<input required type="number" min="1900" max="2200" value={questionYear} onChange={(event) => setQuestionYear(event.target.value)} /></label>
-          {questionMode === "bulk" ? <>
-            <label>CSV file<input type="file" accept=".csv,text/csv" onChange={async (event) => { const file = event.target.files?.[0]; if (file) setCsv(await file.text()); }} /></label>
-            <label>Convert question-bank PDF<input type="file" accept=".pdf,application/pdf" disabled={convertingPdf} onChange={(event) => { void convertPdf(event.target.files?.[0]); event.currentTarget.value = ""; }} /></label>
-            {convertingPdf && <div className="admin-saving-status" role="status">Converting PDF to CSV…</div>}
-            <label className="admin-question-csv">CSV content<textarea required rows={7} value={csv} onChange={(event) => setCsv(event.target.value)} placeholder="question,questionType,optionA,optionB,optionC,optionD,correctAnswer,explanation" /></label>
-            <div className="admin-prompt-helper"><strong>PDF to CSV prompt helper</strong><textarea readOnly rows={7} value={csvPrompt} /><button type="button" onClick={() => { void navigator.clipboard.writeText(csvPrompt).then(() => notify("Prompt copied.")); }}>Copy prompt</button></div>
-          </> : <>
-            <div className="admin-question-mode"><button type="button" aria-pressed={singleQuestion.questionType === "MCQ"} onClick={() => setSingleQuestion({ ...singleQuestion, questionType: "MCQ", correctAnswer: ["A", "B", "C", "D"].includes(singleQuestion.correctAnswer) ? singleQuestion.correctAnswer : "A" })}>MCQ</button><button type="button" aria-pressed={singleQuestion.questionType === "FBQ"} onClick={() => setSingleQuestion({ ...singleQuestion, questionType: "FBQ", correctAnswer: "" })}>FBQ</button><button type="button" aria-pressed={singleQuestion.questionType === "TF"} onClick={() => setSingleQuestion({ ...singleQuestion, questionType: "TF", optionA: "True", optionB: "False", optionC: "", optionD: "", correctAnswer: ["A", "B"].includes(singleQuestion.correctAnswer) ? singleQuestion.correctAnswer : "A" })}>True / False</button></div>
-            <label className="admin-single-question">Question<textarea required rows={3} value={singleQuestion.question} onChange={(event) => setSingleQuestion({ ...singleQuestion, question: event.target.value })} /></label>
-            {singleQuestion.questionType === "MCQ" ? <>{(["A", "B", "C", "D"] as const).map((letter) => <label key={letter}>Option {letter}<input required value={singleQuestion[`option${letter}`]} onChange={(event) => setSingleQuestion({ ...singleQuestion, [`option${letter}`]: event.target.value })} /></label>)}<label>Correct option<select required value={singleQuestion.correctAnswer} onChange={(event) => setSingleQuestion({ ...singleQuestion, correctAnswer: event.target.value })}><option value="A">A</option><option value="B">B</option><option value="C">C</option><option value="D">D</option></select></label></> : singleQuestion.questionType === "TF" ? <label>Correct answer<select required value={singleQuestion.correctAnswer} onChange={(event) => setSingleQuestion({ ...singleQuestion, correctAnswer: event.target.value })}><option value="A">True</option><option value="B">False</option></select></label> : <label>Correct answer<input required value={singleQuestion.correctAnswer} onChange={(event) => setSingleQuestion({ ...singleQuestion, correctAnswer: event.target.value })} placeholder="Exact missing word or phrase" /></label>}
-            <label>Explanation<input value={singleQuestion.explanation} onChange={(event) => setSingleQuestion({ ...singleQuestion, explanation: event.target.value })} /></label>
-          </>}
-          {questionImportErrors.length > 0 && <div className="admin-import-errors" role="alert"><strong>Import needs attention:</strong><ul>{questionImportErrors.map((message, index) => <li key={`${index}-${message}`}>{message}</li>)}</ul></div>}
-          <button type="submit" disabled={saving || convertingPdf}>{saving ? "Importing…" : convertingPdf ? "Converting PDF…" : `Import question${questionMode === "single" ? "" : "s"}`}</button>
-        </form>}
-        <div className="admin-course-list">{banks.map((bank, index) => <article className="admin-course-row" key={bank.id}><div className="admin-course-row-main"><strong>{index + 1}. {bank.year}</strong><small>{bank.questionCount} questions</small></div><button className="admin-icon-button admin-delete-button" aria-label={`Delete ${bank.year} question bank`} title="Delete question bank" onClick={() => setSelectedBankToDelete(bank)}><TrashIcon/></button></article>)}{!banks.length && <div className="admin-empty">No question banks added yet.</div>}</div>
+        {bankDetail ? <div className="admin-question-bank-question-list">
+          {bankDetail.questions.map((question, index) => {
+            const correct = question.questionType === "FBQ"
+              ? question.correctAnswer
+              : question[`option${question.correctAnswer}` as "optionA" | "optionB" | "optionC" | "optionD"];
+            return <article key={question.id}>
+              <span>{question.questionType} · {(bankDetail.page - 1) * bankDetail.pageSize + index + 1}</span>
+              <h3>{question.question}</h3>
+              {question.questionType !== "FBQ" && <div className="admin-question-bank-options">{(["A", "B", "C", "D"] as const).map((letter) => {
+                const option = question[`option${letter}`];
+                return option ? <span className={question.correctAnswer === letter ? "correct" : ""} key={letter}><b>{letter}.</b> {option}</span> : null;
+              })}</div>}
+              <p><strong>Correct answer:</strong> {correct || question.correctAnswer}</p>
+              {question.explanation && <small>{question.explanation}</small>}
+            </article>;
+          })}
+          {!bankDetail.questions.length && <div className="admin-empty">This question bank is empty.</div>}
+          {bankDetail.total > bankDetail.pageSize && <div className="admin-question-bank-pagination">
+            <button type="button" disabled={bankDetail.page <= 1 || busy} onClick={() => void showQuestionBank(bankDetail.bank, bankDetail.page - 1)}><ChevronRight size={15} /> Previous</button>
+            <span>Page {bankDetail.page} of {Math.ceil(bankDetail.total / bankDetail.pageSize)}</span>
+            <button type="button" disabled={bankDetail.page >= Math.ceil(bankDetail.total / bankDetail.pageSize) || busy} onClick={() => void showQuestionBank(bankDetail.bank, bankDetail.page + 1)}>Next <ChevronRight size={15} /></button>
+          </div>}
+        </div> : <div id="admin-question-banks" className="admin-question-bank-list">
+          <h3>Question banks</h3>
+          <div className="admin-question-bank-card">
+            {banks.map((bank) => {
+              const bankTitle = bank.year ? String(bank.year) : bank.name || "AI practice";
+              return <article className="admin-question-bank-row" key={bank.id}>
+                <button type="button" className="admin-question-bank-open" onClick={() => void showQuestionBank(bank)} aria-label={`Open ${bankTitle} question bank`}>
+                  <span className={`admin-question-bank-icon${bank.year ? "" : " ai"}`}>
+                    {bank.year ? <CalendarDays size={18} aria-hidden="true" /> : <><Sparkles size={16} aria-hidden="true" /><b>AI</b></>}
+                  </span>
+                  <span className="admin-question-bank-row-copy">
+                    <strong>{bankTitle}</strong>
+                    <small>{bank.questionCount.toLocaleString("en-US")} {bank.questionCount === 1 ? "question" : "questions"}</small>
+                  </span>
+                </button>
+                {bank.year && <button type="button" className="admin-question-bank-add-more" onClick={() => { setQuestionSheetYear(bank.year ?? undefined); setShowQuestionImport(true); }}><Plus size={14}/> Add more</button>}
+                <details className="admin-question-bank-menu">
+                  <summary aria-label={`More options for ${bankTitle}`} title="More options"><MoreHorizontal size={19} aria-hidden="true" /></summary>
+                  <div><button type="button" onClick={(event) => { setSelectedBankToDelete(bank); event.currentTarget.closest("details")?.removeAttribute("open"); }}>Delete bank</button></div>
+                </details>
+                <button type="button" className="admin-question-bank-chevron" aria-label={`View ${bankTitle} questions`} onClick={() => void showQuestionBank(bank)}><ChevronRight size={19} aria-hidden="true" /></button>
+              </article>;
+            })}
+            {!banks.length && <div className="admin-question-bank-empty"><span><BookOpen size={20}/></span><strong>No question banks yet</strong><p>Add questions manually or import a CSV question bank.</p></div>}
+          </div>
+        </div>}
       </>}
     </>}
     {dialog && <div className="admin-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setDialog(null); }}><section className="admin-modal" role="dialog" aria-modal="true" aria-labelledby="admin-modal-title"><button className="admin-modal-close" aria-label="Close dialog" onClick={() => setDialog(null)}>×</button>
@@ -372,6 +454,14 @@ export default function AdminContentManager({ section, notify }: { section: Sect
       </form>}
     </section></div>}
     </fieldset>
+    {section === "questions" && selectedCourse && showQuestionImport && <QuestionImportSheet
+      course={selectedCourse}
+      banks={banks}
+      initialYear={questionSheetYear}
+      onClose={() => setShowQuestionImport(false)}
+      onImported={refreshAfterQuestionImport}
+      onViewBank={showQuestionBank}
+    />}
     {selectedModuleToDelete && <div className="admin-modal-backdrop admin-delete-modal-backdrop" onMouseDown={(event) => { if (!saving && event.target === event.currentTarget) setSelectedModuleToDelete(null); }}>
       <section className="admin-modal admin-delete-confirm-modal admin-module-delete-modal" role="alertdialog" aria-modal="true" aria-labelledby="delete-module-title" aria-describedby="delete-module-description" aria-busy={saving}>
         <h2 id="delete-module-title">Delete “{selectedModuleToDelete.title}” and all its units?</h2>
@@ -384,7 +474,7 @@ export default function AdminContentManager({ section, notify }: { section: Sect
     </div>}
     {selectedBankToDelete && <div className="admin-modal-backdrop" onMouseDown={(event) => { if (!saving && event.target === event.currentTarget) setSelectedBankToDelete(null); }}>
       <section className="admin-modal admin-delete-confirm-modal" role="alertdialog" aria-modal="true" aria-labelledby="delete-bank-title" aria-describedby="delete-bank-description">
-        <h2 id="delete-bank-title">Delete {selectedBankToDelete.year} question bank and all its questions?</h2>
+        <h2 id="delete-bank-title">Delete {selectedBankToDelete.name || (selectedBankToDelete.year ? `${selectedBankToDelete.year} question` : "AI-generated question")} bank and all its questions?</h2>
         <p id="delete-bank-description">This action cannot be undone.</p>
         <div className="admin-delete-confirm-actions">
           <button type="button" className="admin-delete-confirm-cancel" disabled={saving} onClick={() => setSelectedBankToDelete(null)}>Cancel</button>

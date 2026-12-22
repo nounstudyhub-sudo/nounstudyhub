@@ -18,7 +18,7 @@ export async function POST(request: Request) {
       return Response.json({ error: "Invalid request payload." }, { status: 400 });
     }
 
-    const { questionId, courseId, userId, reason } = payload as Record<string, unknown>;
+    const { questionId, courseId, userId, reason, note } = payload as Record<string, unknown>;
     const questionObjectId = objectIdOrNull(questionId);
     const courseObjectId = objectIdOrNull(courseId);
     if (!questionObjectId || !courseObjectId) {
@@ -50,6 +50,7 @@ export async function POST(request: Request) {
           courseId: courseObjectId,
           userId: reporter._id,
           reason: safeText(reason, 160) || "Flagged during mock",
+          note: safeText(note, 300) || null,
           status: "raw_student_flag",
           origin: "RAW_FALLBACK",
         }], { session });
@@ -71,7 +72,7 @@ export async function POST(request: Request) {
       recipientId: null,
       type: "question_flagged",
       title: "New flagged question",
-      message: `${reporter.username} flagged a question in ${course.code}: ${safeText(reason, 160) || "Flagged during mock"}`,
+      message: `${reporter.username} flagged a question in ${course.code}: ${safeText(reason, 160) || "Flagged during mock"}${safeText(note, 300) ? ` — ${safeText(note, 300)}` : ""}`,
       link: `/admin/flagged-questions?flagId=${createdFlag.id}`,
       meta: {
         flagId: createdFlag.id,

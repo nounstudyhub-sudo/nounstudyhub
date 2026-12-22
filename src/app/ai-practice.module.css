@@ -84,8 +84,8 @@
 .page :global(.ai-practice-segments button.selected) { border-color: #dfe9e2; background: #fff; color: #0f8d5d; box-shadow: 0 1px 3px rgba(19,50,32,.06); }
 .page :global(.ai-practice-segment-short) { display: none; }
 
-.page :global(.ai-practice-count-options) { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
-.page :global(.ai-practice-count-options button) { display: flex; min-width: 0; min-height: 54px; flex-direction: column; align-items: center; justify-content: center; gap: 2px; border: 1px solid #dfe9e2; border-radius: 14px; background: #fff; color: #34463a; }
+.page :global(.ai-practice-count-options) { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+.page :global(.ai-practice-count-options button) { display: flex; min-width: 0; min-height: 56px; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 8px 4px; border: 1px solid #dfe9e2; border-radius: 12px; background: #fff; color: #34463a; text-align: center; transition: border-color .15s, background-color .15s, color .15s; }
 .page :global(.ai-practice-count-options button strong) { font-size: 16px; font-weight: 750; line-height: 1.1; }
 .page :global(.ai-practice-count-options button small) { color: #77857c; font-size: 10px; line-height: 1.2; white-space: nowrap; }
 .page :global(.ai-practice-count-options button.selected) { border: 1.5px solid #0f8d5d; background: #f0f8f2; color: #0b6e48; }
@@ -124,6 +124,21 @@
   .page :global(.ai-practice-form-redesigned) { padding: 13px; }
   .page :global(.ai-practice-segment-full) { display: none; }
   .page :global(.ai-practice-segment-short) { display: inline; }
-  .page :global(.ai-practice-count-options) { gap: 6px; }
-  .page :global(.ai-practice-count-options button small) { font-size: 9px; }
+}
+
+@media (min-width: 721px) {
+  .page {
+    width: 100%;
+    max-width: none;
+    margin: 0;
+  }
+
+  .page :global(.ai-practice-heading),
+  .page :global(.ai-practice-notice),
+  .page :global(.ai-practice-form-redesigned) {
+    width: 100%;
+    max-width: none;
+    margin-right: 0;
+    margin-left: 0;
+  }
 }
